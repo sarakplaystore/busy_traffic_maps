@@ -43,6 +43,22 @@ festival dates. To wire a real source (Google/Bing/Mapbox traffic flow, TomTom,
 HERE, or a municipal feed), replace the `buildSnapshot` inputs in
 `src/lib/sim.ts` and keep the rest of the UI unchanged.
 
+## Using the UI
+
+| Control | Where | What it does |
+| --- | --- | --- |
+| ▶ / pause | time machine, top bar | replays the next 12 hours in 15-minute steps |
+| −1h · −15m · +15m · +1h | time machine | shift the simulated clock |
+| Live | far right of the time machine | back to the current time and real-time refresh |
+| globe + EN/ខ្ម | top right | switch the whole interface between English and Khmer |
+| ☾ / ☀ | top right | dark or light basemap |
+| Layers | map, top right | show/hide corridors, junctions, incidents |
+| "‹ / ›" | map edge | collapse or reopen the side panel |
+| any road / junction / province | map, lists, search | opens the detail drawer with a 24-hour forecast |
+
+`/` focuses search. Search understands road codes (`NH4`), Khmer names
+(`មុនីវង្ស`), city names and provinces.
+
 ## Test
 
 ```bash
