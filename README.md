@@ -5,6 +5,7 @@ junctions, incidents, 24-hour congestion forecasts and a trip planner, in
 English and Khmer.
 
 ![Overview](docs/screenshot-overview.png)
+![Phone view](docs/screenshot-phone.png)
 
 ## What it does
 
@@ -41,6 +42,17 @@ The statically known geography lives in `src/data/geo.ts` — road alignments
 festival dates. To wire a real source (Google/Bing/Mapbox traffic flow, TomTom,
 HERE, or a municipal feed), replace the `buildSnapshot` inputs in
 `src/lib/sim.ts` and keep the rest of the UI unchanged.
+
+## Test
+
+```bash
+npm test   # label-layout checks: no chip overlaps / nothing off-frame
+```
+
+The map places city chips with a small greedy solver
+(`src/lib/labelLayout.ts`). A headless test asserts zero overlaps and full
+in-frame placement at phone, tablet and desktop sizes, so labels cannot drift
+back into each other when the layout changes.
 
 ## Run locally
 

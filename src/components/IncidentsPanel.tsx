@@ -68,18 +68,20 @@ export function IncidentsPanel({
           <button className={`chip ${filter === "all" ? "on" : ""}`} onClick={() => setFilter("all")}>
             {lang === "en" ? "All" : "ទាំងអស់"} <b>{snapshot.incidents.length}</b>
           </button>
-          {(Object.keys(TYPE_META) as IncidentType[]).map((t) => (
-            <button
-              key={t}
-              className={`chip ${filter === t ? "on" : ""}`}
-              onClick={() => setFilter(t)}
-              style={filter === t ? { borderColor: TYPE_META[t].color, color: TYPE_META[t].color } : undefined}
-            >
-              <i style={{ background: TYPE_META[t].color }} />
-              {lang === "en" ? TYPE_META[t].en : TYPE_META[t].km}
-              <b>{counts.get(t) ?? 0}</b>
-            </button>
-          ))}
+          {(Object.keys(TYPE_META) as IncidentType[])
+            .filter((t) => (counts.get(t) ?? 0) > 0 || filter === t)
+            .map((t) => (
+              <button
+                key={t}
+                className={`chip ${filter === t ? "on" : ""}`}
+                onClick={() => setFilter(t)}
+                style={filter === t ? { borderColor: TYPE_META[t].color, color: TYPE_META[t].color } : undefined}
+              >
+                <i style={{ background: TYPE_META[t].color }} />
+                {lang === "en" ? TYPE_META[t].en : TYPE_META[t].km}
+                <b>{counts.get(t) ?? 0}</b>
+              </button>
+            ))}
         </div>
         <div className="incident-list">
           {incidents.map((inc) => (

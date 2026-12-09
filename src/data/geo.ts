@@ -493,18 +493,34 @@ export const PROVINCES: Province[] = [
  * City labels drawn at country zoom. dx/dy scatter the label away from the
  * dot (in px) and line = true draws a leader line, so labels never collide.
  */
-export const MAP_CITY_CHIPS: { id: string; dx: number; dy: number; line?: boolean }[] = [
-  { id: "pp", dx: 0, dy: 40 },
-  { id: "siemreap", dx: 56, dy: 4, line: true },
-  { id: "sihanoukville", dx: -46, dy: 34, line: true },
-  { id: "battambang", dx: -52, dy: -16, line: true },
-  { id: "kampot", dx: 10, dy: 34, line: true },
-  { id: "kampongcham", dx: 8, dy: -28, line: true },
-  { id: "kratie", dx: 8, dy: 30, line: true },
-  { id: "stungtreng", dx: 8, dy: -26, line: true },
-  { id: "banteaymeanchey", dx: -56, dy: 22, line: true },
-  { id: "kohkong", dx: 0, dy: 34, line: true },
+type ChipOffset = { dx: number; dy: number; line?: boolean };
+
+export const MAP_CITY_CHIPS: (ChipOffset & { id: string })[] = [
+  { id: "pp", dx: 0, dy: 42 },
+  { id: "siemreap", dx: 62, dy: 2, line: true },
+  { id: "sihanoukville", dx: -30, dy: 44, line: true },
+  { id: "battambang", dx: -58, dy: -30, line: true },
+  { id: "kampot", dx: 30, dy: 40, line: true },
+  { id: "kampongcham", dx: 16, dy: -34, line: true },
+  { id: "kratie", dx: 30, dy: 38, line: true },
+  { id: "stungtreng", dx: 10, dy: -30, line: true },
+  { id: "banteaymeanchey", dx: -70, dy: 6, line: true },
+  { id: "kohkong", dx: -26, dy: -34, line: true },
 ];
+
+/** On phones the chips are drawn smaller, so labels need their own offsets. */
+export const MAP_CITY_CHIPS_COMPACT: Record<string, ChipOffset> = {
+  pp: { dx: 0, dy: 26 },
+  siemreap: { dx: 34, dy: -22, line: true },
+  sihanoukville: { dx: -6, dy: 28, line: true },
+  battambang: { dx: -28, dy: -34, line: true },
+  kampot: { dx: 22, dy: 16, line: true },
+  kampongcham: { dx: 22, dy: -20, line: true },
+  kratie: { dx: 20, dy: 20, line: true },
+  stungtreng: { dx: 0, dy: -22, line: true },
+  banteaymeanchey: { dx: -18, dy: -56, line: true },
+  kohkong: { dx: -16, dy: 20, line: true },
+};
 
 export interface EventDemand {
   id: string;

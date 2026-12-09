@@ -37,7 +37,7 @@ export default function App() {
 
   // keep the "live" clock ticking once a minute
   useEffect(() => {
-    const t = window.setInterval(() => setClockTick((v) => v + 1), 30_000);
+    const t = window.setInterval(() => setClockTick((v) => v + 1), 60_000);
     return () => window.clearInterval(t);
   }, []);
 

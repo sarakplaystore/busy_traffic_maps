@@ -20,6 +20,7 @@ import {
   type Snapshot,
 } from "../lib/sim";
 import { CAMBODIA_BOUNDS, COUNTRY_OUTLINE, MAP_CITY_CHIPS, PROVINCES } from "../data/geo";
+import { estimateChip, ringCandidates, solveLabels, type Candidate, type LabelRequest } from "../lib/labelLayout";
 import type { Selection } from "../types";
 
 const TILES = {
@@ -43,6 +44,26 @@ interface MapViewProps {
   selected: Selection | null;
   onSelect: (sel: Selection | null) => void;
   layers: { roads: boolean; hotspots: boolean; incidents: boolean };
+}
+
+type ViewStamp = { zoom: number; w: number; h: number; lat: number; lng: number };
+
+/** publishes the map frame so overlays can do pixel-space layout */
+function ViewWatcher({ onChange }: { onChange: (v: ViewStamp) => void }) {
+  const map = useMap();
+  useEffect(() => {
+    const run = () => {
+      const size = map.getSize();
+      const c = map.getCenter();
+      onChange({ zoom: map.getZoom(), w: size.x, h: size.y, lat: c.lat, lng: c.lng });
+    };
+    run();
+    map.on("moveend zoomend resize", run);
+    return () => {
+      map.off("moveend zoomend resize", run);
+    };
+  }, [map, onChange]);
+  return null;
 }
 
 function FitOnMount() {
@@ -80,7 +101,7 @@ function FlyController({ selection }: { selection: Selection | null }) {
     if (!selection) return;
     if (selection.kind === "area") {
       const area = AREAS.find((a) => a.id === selection.id);
-      if (area) map.flyTo([area.center[1], area.center[0]], Math.max(map.getZoom(), 12.6), { duration: 0.8 });
+      if (area) map.flyTo([area.center[1], area.center[0]], Math.max(map.getZoom(), 13.4), { duration: 0.8 });
     } else if (selection.kind === "city") {
       const city = CITIES.find((c) => c.id === selection.id);
       const province = PROVINCES.find((p) => p.id === selection.id);
@@ -122,9 +143,15 @@ const INCIDENT_COLOR: Record<string, string> = {
   procession: "#f472b6",
 };
 
+function projectPoint([lng, lat]: [number, number], zoom: number) {
+  return L.CRS.EPSG3857.latLngToPoint(L.latLng(lat, lng), zoom);
+}
+
 export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: MapViewProps) {
   const [zoom, setZoom] = useState(7.4);
   const [tilesDown, setTilesDown] = useState(false);
+  const [view, setView] = useState<ViewStamp>({ zoom: 7.4, w: 1024, h: 720, lat: 12.62, lng: 104.92 });
+  const [leafletZoom, setLeafletZoom] = useState(7.4);
 
   const selectedArea = selected?.kind === "area" ? AREAS.find((a) => a.id === selected.id) : null;
   const selectedRoad = selected?.kind === "road" ? ROADS.find((r) => r.id === selected.id) : null;
@@ -133,6 +160,66 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
   const showHotspots = zoom >= 9.2;
   const showSmallHotspots = zoom >= 11;
   const cityChips = useMemo(() => MAP_CITY_CHIPS, []);
+
+  /**
+   * Lay the city chips out in the visible map frame (CSS px) so they never
+   * overlap and never leave the viewport. `view` tracks zoom + map centre.
+   */
+  const chipLayout = useMemo(() => {
+    const fontPx = 10.5;
+    // leaflet zoom can be fractional (fitBounds), so use it as the transform scale
+    const zoomScale = 2 ** (leafletZoom - Math.round(leafletZoom));
+    const centre = projectPoint([view.lng, view.lat], view.zoom);
+    const toScreen = (ll: [number, number]) => {
+      const p = projectPoint(ll, view.zoom);
+      return { x: p.x - centre.x + view.w / 2, y: p.y - centre.y + view.h / 2 };
+    };
+    const frame = { left: 8, right: view.w - 8, top: 70, bottom: view.h - 56 };
+
+    const nodes = cityChips
+      .map((chip) => {
+        const city = CITIES.find((c) => c.id === chip.id);
+        if (!city) return null;
+        const screen = toScreen(city.center as [number, number]);
+        const anchorOk =
+          screen.x >= frame.left &&
+          screen.x <= frame.right &&
+          screen.y >= frame.top &&
+          screen.y <= frame.bottom;
+        return anchorOk ? { chip, city, screen } : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+    const requests: LabelRequest[] = nodes.map((n) => {
+      const name = lang === "en" ? n.city.nameEn : n.city.nameKm;
+      const size = estimateChip(name, fontPx);
+      const preferred: Candidate[] = [];
+      const tuned = cityChips.find((c) => c.id === n.chip.id);
+      if (tuned) preferred.push({ dx: tuned.dx, dy: tuned.dy });
+      preferred.push({ dx: 0, dy: 40 }, ...ringCandidates(size.w / 2, size.h / 2));
+      return {
+        id: n.chip.id,
+        x: n.screen.x,
+        y: n.screen.y,
+        preferred,
+        halfW: size.w / 2,
+        halfH: size.h / 2,
+      };
+    });
+
+    const solved = solveLabels(requests, frame);
+    const byId = new Map(solved.map((p) => [p.id, p]));
+    return nodes.map((n) => {
+      const placement = byId.get(n.chip.id);
+      return {
+        ...n,
+        dx: placement?.dx ?? 0,
+        dy: placement?.dy ?? 40,
+        line: placement?.leader ?? true,
+        scale: zoomScale,
+      };
+    });
+  }, [cityChips, view, leafletZoom, lang]);
 
   return (
     <div className="map-shell">
@@ -177,6 +264,12 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
           }}
         />
         <FitOnMount />
+        <ViewWatcher
+          onChange={(v) => {
+            setView(v);
+            setLeafletZoom(v.zoom);
+          }}
+        />
         <ZoomWatcher onZoom={setZoom} />
         <FlyController selection={selected} />
 
@@ -291,9 +384,7 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
           })}
 
         {zoom < 9.4 &&
-          cityChips.map((chip) => {
-            const city = CITIES.find((c) => c.id === chip.id);
-            if (!city) return null;
+          chipLayout.map(({ chip, city, dx, dy, line, scale }) => {
             const st = snapshot.cityStates[city.id];
             const color = levelColor(st.level);
             const active = selected?.kind === "city" && selected.id === city.id;
@@ -301,12 +392,14 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
               <Marker
                 key={chip.id}
                 position={[city.center[1], city.center[0]]}
-                zIndexOffset={-active ? 0 : 100}
+                zIndexOffset={active ? 400 : 100}
                 icon={L.divIcon({
                   className: "city-marker",
                   html: `<span class="city-node${active ? " active" : ""}" style="--c:${color}"></span>${
-                    chip.line ? `<span class="city-leader" style="--dx:${chip.dx}px;--dy:${chip.dy}px"></span>` : ""
-                  }<span class="city-chip${active ? " active" : ""}" style="--dx:${chip.dx}px;--dy:${chip.dy}px"><i style="--c:${color}"></i>${
+                    line
+                      ? `<svg class="city-leader" style="overflow:visible"><line x1="0" y1="0" x2="${(dx * scale).toFixed(1)}" y2="${(dy * scale).toFixed(1)}" /></svg>`
+                      : ""
+                  }<span class="city-chip${active ? " active" : ""}" style="--dx:${dx}px;--dy:${dy}px"><i style="--c:${color}"></i>${
                     lang === "en" ? city.nameEn : city.nameKm
                   }<b style="--c:${color}">${Math.round(st.utilization * 100)}</b></span>`,
                   iconSize: [0, 0],
