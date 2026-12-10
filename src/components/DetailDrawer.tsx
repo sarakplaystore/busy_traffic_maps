@@ -282,7 +282,7 @@ function CityDetail({
         {forecast.length > 1 ? (
           <>
             <RainChart hours={forecast} lang={lang} height={80} />
-            <span className="tip-sub source-tag">Open-Meteo · {weather?.name}</span>
+            <span className="tip-sub source-tag">Open-Meteo · {city.nameEn}</span>
           </>
         ) : (
           <SourceLine tone="warn">No hourly forecast available.</SourceLine>
