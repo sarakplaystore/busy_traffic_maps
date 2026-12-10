@@ -12,13 +12,7 @@ import {
   useMapEvents,
 } from "react-leaflet";
 import L from "leaflet";
-import {
-  AREAS,
-  CITIES,
-  ROADS,
-  levelColor,
-  type Snapshot,
-} from "../lib/sim";
+import { INCIDENT_META, PROBES, ROADS, levelColor, type LiveSnapshot, type Probe } from "../lib/live";
 import { CAMBODIA_BOUNDS, COUNTRY_OUTLINE, MAP_CITY_CHIPS, PROVINCES } from "../data/geo";
 import { estimateChip, ringCandidates, solveLabels, type Candidate, type LabelRequest } from "../lib/labelLayout";
 import type { Selection } from "../types";
@@ -38,7 +32,7 @@ const COUNTRY_VIEW: { center: [number, number]; zoom: number } = {
 };
 
 interface MapViewProps {
-  snapshot: Snapshot;
+  snapshot: LiveSnapshot;
   lang: "en" | "km";
   theme: "dark" | "light";
   selected: Selection | null;
@@ -48,7 +42,6 @@ interface MapViewProps {
 
 type ViewStamp = { zoom: number; w: number; h: number; lat: number; lng: number };
 
-/** publishes the map frame so overlays can do pixel-space layout */
 function ViewWatcher({ onChange }: { onChange: (v: ViewStamp) => void }) {
   const map = useMap();
   useEffect(() => {
@@ -95,17 +88,18 @@ function ZoomWatcher({ onZoom }: { onZoom: (z: number) => void }) {
   return null;
 }
 
-function FlyController({ selection }: { selection: Selection | null }) {
+function FlyController({ selection, probes }: { selection: Selection | null; probes: LiveSnapshot["probes"] }) {
   const map = useMap();
   useEffect(() => {
     if (!selection) return;
-    if (selection.kind === "area") {
-      const area = AREAS.find((a) => a.id === selection.id);
-      if (area) map.flyTo([area.center[1], area.center[0]], Math.max(map.getZoom(), 13.4), { duration: 0.8 });
+    if (selection.kind === "probe") {
+      const probe = probes[selection.id];
+      if (probe) map.flyTo([probe.center[1], probe.center[0]], Math.max(map.getZoom(), 13.4), { duration: 0.8 });
+    } else if (selection.kind === "incident") {
+      // incidents are flown to by the container when one is selected
     } else if (selection.kind === "city") {
-      const city = CITIES.find((c) => c.id === selection.id);
       const province = PROVINCES.find((p) => p.id === selection.id);
-      if (city) map.flyTo([city.center[1], city.center[0]], province?.remote ? 9.4 : 9.9, { duration: 0.8 });
+      if (province) map.flyTo([province.center[1], province.center[0]], province.remote ? 9.4 : 9.9, { duration: 0.8 });
     } else if (selection.kind === "road") {
       const road = ROADS.find((r) => r.id === selection.id);
       if (road) {
@@ -113,7 +107,15 @@ function FlyController({ selection }: { selection: Selection | null }) {
         map.flyToBounds(bounds, { padding: [50, 50], duration: 0.9 });
       }
     }
-  }, [map, selection]);
+  }, [map, selection, probes]);
+  return null;
+}
+
+function FlyToIncident({ target }: { target: [number, number] | null }) {
+  const map = useMap();
+  useEffect(() => {
+    if (target) map.flyTo(target, Math.max(map.getZoom(), 12), { duration: 0.8 });
+  }, [map, target]);
   return null;
 }
 
@@ -125,24 +127,6 @@ const pulseIcon = (color: string, glyph: string) =>
     iconAnchor: [13, 13],
   });
 
-const INCIDENT_GLYPH: Record<string, string> = {
-  construction: "⛏",
-  flood: "≈",
-  crash: "!",
-  breakdown: "⚙",
-  checkpoint: "◉",
-  procession: "✿",
-};
-
-const INCIDENT_COLOR: Record<string, string> = {
-  construction: "#f59e0b",
-  flood: "#38bdf8",
-  crash: "#ef4444",
-  breakdown: "#a78bfa",
-  checkpoint: "#94a3b8",
-  procession: "#f472b6",
-};
-
 function projectPoint([lng, lat]: [number, number], zoom: number) {
   return L.CRS.EPSG3857.latLngToPoint(L.latLng(lat, lng), zoom);
 }
@@ -153,21 +137,19 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
   const [view, setView] = useState<ViewStamp>({ zoom: 7.4, w: 1024, h: 720, lat: 12.62, lng: 104.92 });
   const [leafletZoom, setLeafletZoom] = useState(7.4);
 
-  const selectedArea = selected?.kind === "area" ? AREAS.find((a) => a.id === selected.id) : null;
-  const selectedRoad = selected?.kind === "road" ? ROADS.find((r) => r.id === selected.id) : null;
-  const selectedCity = selected?.kind === "city" ? CITIES.find((c) => c.id === selected.id) : null;
+  const selectedProbe = selected?.kind === "probe" ? snapshot.probes[selected.id] ?? null : null;
+  const selectedRoad = selected?.kind === "road" ? snapshot.roads[selected.id] ?? null : null;
+  const selectedCity = selected?.kind === "city" ? snapshot.cities[selected.id] ?? null : null;
+  const selectedIncident =
+    selected?.kind === "incident" ? snapshot.incidents.find((i) => i.id === selected.id) ?? null : null;
 
-  const showHotspots = zoom >= 9.2;
-  const showSmallHotspots = zoom >= 11;
+  const showProbes = zoom >= 8.6;
+  const showCorridorProbes = zoom >= 9.6;
   const cityChips = useMemo(() => MAP_CITY_CHIPS, []);
+  const measured = snapshot.national.measured;
 
-  /**
-   * Lay the city chips out in the visible map frame (CSS px) so they never
-   * overlap and never leave the viewport. `view` tracks zoom + map centre.
-   */
   const chipLayout = useMemo(() => {
     const fontPx = 10.5;
-    // leaflet zoom can be fractional (fitBounds), so use it as the transform scale
     const zoomScale = 2 ** (leafletZoom - Math.round(leafletZoom));
     const centre = projectPoint([view.lng, view.lat], view.zoom);
     const toScreen = (ll: [number, number]) => {
@@ -178,14 +160,11 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
 
     const nodes = cityChips
       .map((chip) => {
-        const city = CITIES.find((c) => c.id === chip.id);
+        const city = snapshot.cities[chip.id];
         if (!city) return null;
         const screen = toScreen(city.center as [number, number]);
         const anchorOk =
-          screen.x >= frame.left &&
-          screen.x <= frame.right &&
-          screen.y >= frame.top &&
-          screen.y <= frame.bottom;
+          screen.x >= frame.left && screen.x <= frame.right && screen.y >= frame.top && screen.y <= frame.bottom;
         return anchorOk ? { chip, city, screen } : null;
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x));
@@ -219,7 +198,7 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
         scale: zoomScale,
       };
     });
-  }, [cityChips, view, leafletZoom, lang]);
+  }, [cityChips, view, leafletZoom, lang, snapshot.cities]);
 
   return (
     <div className="map-shell">
@@ -271,13 +250,15 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
           }}
         />
         <ZoomWatcher onZoom={setZoom} />
-        <FlyController selection={selected} />
+        <FlyController selection={selected} probes={snapshot.probes} />
+        <FlyToIncident target={selectedIncident ? [selectedIncident.center[1], selectedIncident.center[0]] : null} />
 
         {layers.roads &&
           ROADS.map((road) => {
             if (road.showAtZoom && zoom < road.showAtZoom) return null;
-            const state = snapshot.roadStates[road.id];
+            const rv = snapshot.roads[road.id];
             const isSelected = selected?.kind === "road" && selected.id === road.id;
+            const opacity = rv && rv.measured > 0 ? 1 : 0.4;
             const labelAt = road.path[Math.floor(road.path.length * 0.55)];
             return (
               <Fragment key={road.id}>
@@ -285,8 +266,8 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
                   positions={road.path.map(([lng, lat]) => [lat, lng])}
                   pathOptions={{
                     color: isSelected ? "#38bdf8" : theme === "dark" ? "#0a1020" : "#ffffff",
-                    weight: isSelected ? 16 : 13,
-                    opacity: isSelected ? 0.6 : 0.75,
+                    weight: isSelected ? 16 : 12,
+                    opacity: isSelected ? 0.6 : 0.6,
                     lineCap: "round",
                     interactive: false,
                   }}
@@ -294,21 +275,22 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
                 <Polyline
                   positions={road.path.map(([lng, lat]) => [lat, lng])}
                   pathOptions={{
-                    color: levelColor(state.level),
-                    weight: isSelected ? 8 : 6,
-                    opacity: 0.18,
+                    color: levelColor(rv?.level ?? 0),
+                    weight: isSelected ? 7 : 5,
+                    opacity: rv && rv.measured > 0 ? 0.22 : 0.5,
+                    dashArray: rv && rv.measured > 0 ? undefined : "4 8",
                     lineCap: "round",
                     interactive: false,
                   }}
                 />
-                {state.segments.map((seg, i) => (
+                {rv?.segments.map((seg, i) => (
                   <Polyline
                     key={`${road.id}-${i}`}
-                    positions={seg.path.map(([lng, lat]) => [lat, lng])}
+                    positions={seg.points}
                     pathOptions={{
                       color: levelColor(seg.level),
                       weight: isSelected ? 7 : 5,
-                      opacity: 1,
+                      opacity,
                       lineCap: "round",
                     }}
                     eventHandlers={{ click: () => onSelect({ kind: "road", id: road.id }) }}
@@ -317,8 +299,7 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
                       <b>{road.code}</b> · {lang === "en" ? road.nameEn : road.nameKm}
                       <br />
                       <span className="tip-sub">
-                        {Math.round(seg.u * 100)}% capacity ·{" "}
-                        {lang === "en" ? ["Light", "Moderate", "Heavy", "Severe"][seg.level - 1] : ["ស្រាល", "មធ្យម", "ធ្ងន់", "ធ្ងន់ធ្ងរ"][seg.level - 1]}
+                        {Math.round(seg.ratio * 100)}% of free flow · {lang === "en" ? "measured" : "វាស់"}
                       </span>
                     </Tooltip>
                   </Polyline>
@@ -329,7 +310,7 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
                     interactive={false}
                     icon={L.divIcon({
                       className: "road-chip-wrap",
-                      html: `<span class="road-chip-seg" style="--c:${levelColor(state.level)}">${road.code}</span>`,
+                      html: `<span class="road-chip-seg" style="--c:${levelColor(rv?.level ?? 0)};opacity:${rv && rv.measured > 0 ? 1 : 0.62}">${road.code}</span>`,
                       iconSize: [48, 20],
                       iconAnchor: [24, 10],
                     })}
@@ -341,43 +322,53 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
 
         {selectedRoad && (
           <Polyline
-            positions={selectedRoad.path.map(([lng, lat]) => [lat, lng])}
+            positions={selectedRoad.road.path.map(([lng, lat]) => [lat, lng])}
             pathOptions={{ color: "#38bdf8", weight: 2, opacity: 0.9, dashArray: "2 10", lineCap: "round" }}
             interactive={false}
           />
         )}
 
         {layers.hotspots &&
-          AREAS.filter((a) => {
-            if (!showHotspots) return false;
-            if (!showSmallHotspots && a.tier === 3) return false;
-            return true;
-          }).map((area) => {
-            const st = snapshot.areaStates[area.id];
-            const active = selected?.kind === "area" && selected.id === area.id;
-            const color = levelColor(st.level);
-            const r = area.tier === 1 ? 9 : area.tier === 2 ? 7.5 : 6;
+          PROBES.filter((p) => p.kind !== "corridor" || showCorridorProbes).map((probe) => {
+            if (!showProbes) return null;
+            const view2 = snapshot.probes[probe.id];
+            if (!view2) return null;
+            const active = selected?.kind === "probe" && selected.id === probe.id;
+            const color = levelColor(view2.level);
+            const r = probe.kind === "corridor" ? 5 : probe.tier === 1 ? 8 : probe.tier === 2 ? 7 : 6;
+            const unmeasured = view2.level === 0;
             return (
               <CircleMarker
-                key={area.id}
-                center={[area.center[1], area.center[0]]}
+                key={probe.id}
+                center={[probe.center[1], probe.center[0]]}
                 radius={active ? r + 4 : r}
                 pathOptions={{
-                  color: "#f8fafc",
+                  color: unmeasured ? "#94a3b8" : "#f8fafc",
                   weight: active ? 3 : 1.6,
                   fillColor: color,
-                  fillOpacity: 0.92,
-                  opacity: 0.95,
+                  fillOpacity: unmeasured ? 0.35 : 0.92,
+                  opacity: unmeasured ? 0.7 : 0.95,
+                  dashArray: unmeasured ? "2 3" : undefined,
                 }}
-                eventHandlers={{ click: () => onSelect({ kind: "area", id: area.id }) }}
+                eventHandlers={{ click: () => onSelect({ kind: "probe", id: probe.id }) }}
               >
                 <Tooltip direction="top" offset={[0, -6]} className="map-tip">
-                  <b>{lang === "en" ? area.nameEn : area.nameKm}</b>
+                  <b>{lang === "en" ? probe.nameEn : probe.nameKm}</b>
                   <br />
                   <span className="tip-sub">
-                    {Math.round(st.utilization * 100)}% · {st.speed} km/h
-                    {st.rain > 0.3 ? " · rain" : ""}
+                    {view2.sample
+                      ? `${view2.sample.speedKmh} km/h · ${Math.round(view2.sample.ratio * 100)}% of ${view2.sample.freeFlowKmh} km/h free flow`
+                      : `${lang === "en" ? "no measurement" : "គ្មានទិន្នន័យ"} · ${probe.city}`}
                   </span>
+                  {view2.sample && (
+                    <>
+                      <br />
+                      <span className="tip-sub">
+                        {view2.sample.source === "tomtom" ? "TomTom" : "HERE"} · confidence{" "}
+                        {Math.round(view2.sample.confidence * 100)}%
+                      </span>
+                    </>
+                  )}
                 </Tooltip>
               </CircleMarker>
             );
@@ -385,9 +376,9 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
 
         {zoom < 9.4 &&
           chipLayout.map(({ chip, city, dx, dy, line, scale }) => {
-            const st = snapshot.cityStates[city.id];
-            const color = levelColor(st.level);
+            const color = levelColor(city.level);
             const active = selected?.kind === "city" && selected.id === city.id;
+            const unmeasured = city.measured === 0;
             return (
               <Marker
                 key={chip.id}
@@ -395,13 +386,13 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
                 zIndexOffset={active ? 400 : 100}
                 icon={L.divIcon({
                   className: "city-marker",
-                  html: `<span class="city-node${active ? " active" : ""}" style="--c:${color}"></span>${
+                  html: `<span class="city-node${active ? " active" : ""}${unmeasured ? " unmeasured" : ""}" style="--c:${color}"></span>${
                     line
                       ? `<svg class="city-leader" style="overflow:visible"><line x1="0" y1="0" x2="${(dx * scale).toFixed(1)}" y2="${(dy * scale).toFixed(1)}" /></svg>`
                       : ""
-                  }<span class="city-chip${active ? " active" : ""}" style="--dx:${dx}px;--dy:${dy}px"><i style="--c:${color}"></i>${
+                  }<span class="city-chip${active ? " active" : ""}${unmeasured ? " unmeasured" : ""}" style="--dx:${dx}px;--dy:${dy}px"><i style="--c:${color}"></i>${
                     lang === "en" ? city.nameEn : city.nameKm
-                  }<b style="--c:${color}">${Math.round(st.utilization * 100)}</b></span>`,
+                  }<b style="--c:${color}">${unmeasured ? "–" : Math.round((city.avgRatio ?? 0) * 100)}</b></span>`,
                   iconSize: [0, 0],
                   iconAnchor: [0, 0],
                 })}
@@ -411,53 +402,56 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
           })}
 
         {zoom >= 10.4 &&
-          AREAS.map((area) => (
-            <Marker
-              key={`lbl-${area.id}`}
-              position={[area.center[1], area.center[0]]}
-              interactive={false}
-              icon={L.divIcon({
-                className: "street-label-wrap",
-                html: `<span class="street-label">${lang === "en" ? area.nameEn : area.nameKm}</span>`,
-                iconSize: [10, 10],
-                iconAnchor: [5, 22],
-              })}
-            />
-          ))}
+          PROBES.filter((p) => p.kind !== "corridor").map((probe: Probe) => {
+            const v = snapshot.probes[probe.id];
+            if (!v) return null;
+            return (
+              <Marker
+                key={`lbl-${probe.id}`}
+                position={[probe.center[1], probe.center[0]]}
+                interactive={false}
+                icon={L.divIcon({
+                  className: "street-label-wrap",
+                  html: `<span class="street-label">${lang === "en" ? probe.nameEn : probe.nameKm}</span>`,
+                  iconSize: [10, 10],
+                  iconAnchor: [5, 22],
+                })}
+              />
+            );
+          })}
 
         {layers.incidents &&
           zoom >= 7 &&
-          snapshot.incidents.map((inc) => (
-            <Marker
-              key={inc.id}
-              position={[inc.center[1], inc.center[0]]}
-              icon={pulseIcon(INCIDENT_COLOR[inc.type], INCIDENT_GLYPH[inc.type])}
-              eventHandlers={{
-                click: () => {
-                  if (inc.areaId !== "works") onSelect({ kind: "area", id: inc.areaId });
-                },
-              }}
-            >
-              <Tooltip direction="top" offset={[0, -12]} className="map-tip">
-                <b>{lang === "en" ? inc.titleEn : inc.titleKm}</b>
-                <br />
-                <span className="tip-sub">
-                  {inc.road} · +{inc.delayMin} min
-                </span>
-              </Tooltip>
-            </Marker>
-          ))}
+          snapshot.incidents.map((inc) => {
+            const meta = INCIDENT_META[inc.category];
+            return (
+              <Marker
+                key={inc.id}
+                position={[inc.center[1], inc.center[0]]}
+                icon={pulseIcon(meta.color, meta.glyph)}
+                eventHandlers={{ click: () => onSelect({ kind: "incident", id: inc.id }) }}
+              >
+                <Tooltip direction="top" offset={[0, -12]} className="map-tip">
+                  <b>{inc.title}</b>
+                  <br />
+                  <span className="tip-sub">
+                    {inc.road || "Cambodia"} · {inc.delayMin !== null ? `+${inc.delayMin} min` : meta.en}
+                  </span>
+                </Tooltip>
+              </Marker>
+            );
+          })}
 
-        {selectedArea && (
+        {selectedProbe && (
           <>
             <Circle
-              center={[selectedArea.center[1], selectedArea.center[0]]}
+              center={[selectedProbe.center[1], selectedProbe.center[0]]}
               radius={420}
               pathOptions={{ color: "#38bdf8", weight: 2, opacity: 0.9, fillOpacity: 0.08 }}
               interactive={false}
             />
             <CircleMarker
-              center={[selectedArea.center[1], selectedArea.center[0]]}
+              center={[selectedProbe.center[1], selectedProbe.center[0]]}
               radius={26}
               pathOptions={{ color: "#38bdf8", weight: 2, opacity: 0.8, fill: false, dashArray: "3 7" }}
               className="area-halo"
@@ -483,9 +477,9 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
         </div>
       )}
       <div className="map-scale">
-        {zoom < 9.4
-          ? `${AREAS.length} monitored junctions · ${ROADS.length} national corridors`
-          : `${AREAS.filter((a) => zoom >= 10.4 || a.tier !== 3).length} live junctions in view`}
+        {measured > 0
+          ? `${measured} measured probe points · ${snapshot.roads ? Object.values(snapshot.roads).filter((r) => r.measured > 0).length : 0} corridors with data`
+          : "no live measurement — network shown for reference"}
       </div>
     </div>
   );
