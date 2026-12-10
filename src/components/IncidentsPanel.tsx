@@ -78,11 +78,11 @@ export function IncidentsPanel({
           <SourceLine tone={incidentsOk ? "muted" : "warn"}>
             {incidentsOk
               ? lang === "en"
-                ? "TomTom reports no active incidents inside Cambodia right now."
-                : "TomTom មិនរាយការណ៍ហេតុការណ៍សកម្មនៅកម្ពុជាទេ។"
+                ? "No active incidents are reported inside Cambodia right now."
+                : "គ្មានហេតុការណ៍សកម្មនៅកម្ពុជាទេ។"
               : lang === "en"
-                ? "No incident provider configured — this feed stays empty rather than showing sample events."
-                : "គ្មានប្រភពហេតុការណ៍ — បញ្ជីនេះទទេវិញ មិនបង្ហាញព្រឹត្តិការណ៍គំរូទេ។"}
+                ? "Incident feed unavailable right now — this list stays empty rather than showing sample events."
+                : "មិនអាចទទួលបានទិន្នន័យហេតុការណ៍ឥឡូវនេះ — មិនបង្ហាញព្រឹត្តិការណ៍គំរូទេ។"}
           </SourceLine>
         ) : (
           <div className="incident-list">

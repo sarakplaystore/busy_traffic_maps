@@ -364,8 +364,12 @@ export function MapView({ snapshot, lang, theme, selected, onSelect, layers }: M
                     <>
                       <br />
                       <span className="tip-sub">
-                        {view2.sample.source === "tomtom" ? "TomTom" : "HERE"} · confidence{" "}
-                        {Math.round(view2.sample.confidence * 100)}%
+                        {view2.sample.source === "tomtom"
+                          ? "TomTom"
+                          : view2.sample.source === "here"
+                            ? "HERE"
+                            : "Waze"}{" "}
+                        · confidence {Math.round(view2.sample.confidence * 100)}%
                       </span>
                     </>
                   )}

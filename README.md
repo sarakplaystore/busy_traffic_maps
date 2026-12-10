@@ -4,6 +4,11 @@ A real-data traffic map for Cambodia: measured flow on national road
 corridors, live incidents, current weather and rain forecasts, and a trip
 planner built on the OSRM road network — in English and Khmer.
 
+**Free end to end: no API key, no account, no subscription.** Traffic and
+incidents come from Waze's public live-map feed; weather, holidays, routing
+and the basemap are open services. TomTom/HERE keys remain supported as an
+optional upgrade, never a requirement.
+
 Nothing is simulated. Every congestion value is a provider measurement; a
 point the provider did not measure is drawn grey and labelled **no data**.
 
@@ -17,21 +22,26 @@ point the provider did not measure is drawn grey and labelled **no data**.
 
 | Layer | Provider | Key needed | Notes |
 | --- | --- | --- | --- |
-| Traffic flow | [TomTom Traffic Flow](https://developer.tomtom.com/traffic-api/documentation/traffic-flow) (fallback: [HERE Traffic v7](https://www.here.com/docs/bundle/traffic-api-v7-api-reference)) | `TOMTOM_API_KEY` or `HERE_API_KEY` | one request per 0.04° tile, 46 probe points nationwide |
-| Incidents | TomTom Traffic Incidents | `TOMTOM_API_KEY` | accidents, roadworks, closures, hazards, jams |
+| Traffic flow | [Waze live map](https://www.waze.com/live-map) (driver reports) — optional upgrade: [TomTom Traffic Flow](https://developer.tomtom.com/traffic-api/documentation/traffic-flow) or [HERE Traffic v7](https://www.here.com/docs/bundle/traffic-api-v7-api-reference) | none (keys optional) | default: probes within 1.2 km of a live jam inherit its measured speed and derived free flow; with a key, one request per 0.04° tile measures every probe |
+| Incidents | Waze live-map alerts — optional upgrade: TomTom Traffic Incidents | none (keys optional) | accidents, closures, hazards, roadworks, police reports from drivers |
 | Weather & rain | [Open-Meteo](https://open-meteo.com/) | none | current conditions + hourly rain probability, 25 provinces |
 | Public holidays | [Nager.Date](https://date.nager.at/) | none | official Cambodian holidays |
 | Routing | [OSRM](https://project-osrm.org/) (OpenStreetMap) | none | real driving distance, duration and geometry |
 | Basemap | CARTO tiles (OpenStreetMap data) | none | dark / light |
 
-Keys are read **only** inside the serverless functions under `api/`. The
-browser never sees them, and every response is typed by
-`shared/api-types.ts`.
+**No key is required for anything.** The default deployment runs entirely on
+keyless providers. Should you ever add `TOMTOM_API_KEY` or `HERE_API_KEY`,
+those providers are preferred for flow and incidents (broader road coverage)
+and Waze stays as the fallback. Keys are read **only** inside the serverless
+functions under `api/`. The browser never sees them, and every response is
+typed by `shared/api-types.ts`.
 
 ### Honest degradation
 
-- No `TOMTOM_API_KEY` → `/api/traffic` answers `configured:false` with an empty
-  sample list, and the UI shows "Live traffic needs a key" instead of numbers.
+- Keyless flow reads Waze jam segments: a probe gets a number only when a
+  live jam is within 1.2 km of it (free flow derived from the jam's own delay
+  figure). Everything else — and every probe, if the feed refuses a request —
+  stays grey **no data**; nothing is interpolated between reports.
 - Roads, junctions and provinces without a measurement are drawn grey
   (dashed), given a **No data** pill, and excluded from every average.
 - Incidents, holidays and weather show an "unavailable" note when their
@@ -81,30 +91,35 @@ browser never sees them, and every response is typed by
 
 ```bash
 npm install
-cp .env.example .env      # optional: add TOMTOM_API_KEY for live flow
+cp .env.example .env      # optional — everything works without any key
 npm run dev               # http://localhost:5173 — Vite also serves api/*.ts
 npm run build             # type-check (app + api + shared) and build to dist/
-npm test                  # label layout + data-integrity checks
+npm test                  # label layout + data-integrity + waze feed checks
 ```
 
 `npm run dev` runs the same serverless handlers as production through a small
 middleware in `vite.config.ts`, so `/api/*` behaves identically locally (env
-vars are read from `.env`). Weather, holidays and routing work with no key.
+vars are read from `.env`). Every layer — traffic, incidents, weather,
+holidays and routing — works with no key.
 
 ## Deploy
 
 `vercel.json` builds the Vite app to `dist/` and exposes `api/*.ts` as
 functions. The SPA rewrite excludes `/api/` so the functions are reachable.
-Add the key in **Project → Settings → Environment Variables**:
+
+**No environment variables are required.** Push and deploy: traffic and
+incidents read the Waze live-map feed keylessly, everything else is open.
+
+Optionally add a key in **Project → Settings → Environment Variables** as an
+upgrade (broader road coverage from licensed providers):
 
 ```
-TOMTOM_API_KEY = <your key>
+TOMTOM_API_KEY = <your key>       # optional
+HERE_API_KEY = <your key>         # optional, flow only
 ```
 
-then redeploy. `/api/status` reports which providers are configured. When a
-required key is missing, the Overview shows an **Add key in Vercel** action and
-provider links; the setup card disappears once the status endpoint confirms the
-key is configured. Keys are never entered into or exposed by the browser UI.
+then redeploy. `/api/status` reports which provider is active for each layer.
+Keys are never entered into or exposed by the browser UI.
 
 ## API
 
@@ -128,6 +143,10 @@ npm test
 - `shared/api.test.ts` — data integrity: no provider means every value is
   `null`/unmeasured, thresholds match the documented cut-offs, travel time only
   falls back to the router when nothing was measured, and probe ids are unique.
+- `api/_lib/waze.test.ts` — the keyless feed client: box splitting covers the
+  country, probe-to-jam distances are metric, free flow is derived only from a
+  jam's own delay figure (and rejected when implausible), and alert types map
+  onto the documented incident categories.
 
 ## Stack
 
@@ -144,5 +163,12 @@ JetBrains Mono.
   and corridor waypoints every ~25 % of a road's length.
 - Basemap tiles and provider calls need outbound network access. Without it the
   app keeps drawing the network and labels every layer as unavailable.
-- Attribution is rendered in the Overview footer: TomTom/HERE, Open-Meteo
-  (CC-BY 4.0), Nager.Date, OSRM/OpenStreetMap (ODbL), CARTO.
+- The default traffic/incidents source is the data behind Waze's own public
+  live map (`waze.com/live-map/api/georss`). It is an unofficial feed — Waze
+  publishes no open API — so the server fetches it with browser-style headers,
+  at most six small boxes per request, cached for 60 s, and always degrades to
+  "no data" rather than inventing values when it refuses. TomTom/HERE keys are
+  the licensed path to full-road coverage.
+- Attribution is rendered in the Overview footer: Waze (or TomTom/HERE when a
+  key is configured), Open-Meteo (CC-BY 4.0), Nager.Date, OSRM/OpenStreetMap
+  (ODbL), CARTO.
