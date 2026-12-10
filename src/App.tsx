@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Header } from "./components/Header";
 import { MapView } from "./components/MapView";
 import { DashboardPanel } from "./components/DashboardPanel";
@@ -7,7 +7,8 @@ import { HotspotsPanel } from "./components/HotspotsPanel";
 import { IncidentsPanel } from "./components/IncidentsPanel";
 import { TripPanel } from "./components/TripPanel";
 import { DetailDrawer } from "./components/DetailDrawer";
-import { getClock, buildSnapshot } from "./lib/sim";
+import { useLiveData, useNow, useRecordedTraffic, type RecordedTraffic } from "./lib/api";
+import { buildSnapshot, getClock, type HistoryPoint } from "./lib/live";
 import type { Lang, LayerToggles, Selection, Tab } from "./types";
 import { LayersIcon } from "./components/icons";
 
@@ -19,8 +20,23 @@ const TABS: { id: Tab; en: string; km: string; glyph: string }[] = [
   { id: "trip", en: "Trip plan", km: "ដំណើរ", glyph: "⇄" },
 ];
 
-const PLAY_STEP_MIN = 15;
-const PLAY_TICK_MS = 260;
+const PLAY_TICK_MS = 900;
+
+/** picks the recorded snapshot closest to the replayed clock */
+function replayPoint(entries: RecordedTraffic[], clockEpoch: number): RecordedTraffic | null {
+  if (!entries.length) return null;
+  let best = entries[0];
+  let bestD = Infinity;
+  for (const e of entries) {
+    const d = Math.abs(e.t - clockEpoch);
+    if (d < bestD) {
+      bestD = d;
+      best = e;
+    }
+  }
+  // never pretend an old reading is the current one more than 20 min away
+  return bestD <= 20 * 60_000 ? best : null;
+}
 
 export default function App() {
   const [offsetMin, setOffsetMin] = useState(0);
@@ -32,14 +48,12 @@ export default function App() {
   const [layers, setLayers] = useState<LayerToggles>({ roads: true, hotspots: true, incidents: true });
   const [layersOpen, setLayersOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
-  const [clockTick, setClockTick] = useState(0);
+  const [routeEnds, setRouteEnds] = useState({ fromId: "pp", toId: "sihanoukville" });
   const playRef = useRef<number | null>(null);
 
-  // keep the "live" clock ticking once a minute
-  useEffect(() => {
-    const t = window.setInterval(() => setClockTick((v) => v + 1), 60_000);
-    return () => window.clearInterval(t);
-  }, []);
+  const live = useLiveData(routeEnds);
+  const recorded = useRecordedTraffic(live.traffic);
+  const now = useNow(15_000);
 
   useEffect(() => {
     if (!playing) {
@@ -49,10 +63,13 @@ export default function App() {
     }
     playRef.current = window.setInterval(() => {
       setOffsetMin((m) => {
-        const next = m + PLAY_STEP_MIN;
-        if (next > 12 * 60) {
+        const next = m + 1;
+        const max = recorded.entries.length > 1
+          ? Math.round((Date.now() - recorded.entries[0].t) / 60_000)
+          : 0;
+        if (next > max) {
           setPlaying(false);
-          return 12 * 60;
+          return m;
         }
         return next;
       });
@@ -60,15 +77,40 @@ export default function App() {
     return () => {
       if (playRef.current) window.clearInterval(playRef.current);
     };
-  }, [playing]);
+  }, [playing, recorded.entries]);
 
-  const clock = useMemo(() => getClock(offsetMin), [offsetMin, clockTick]);
-  const snapshot = useMemo(() => buildSnapshot(clock), [clock]);
+  const clock = useMemo(() => getClock(Date.now(), offsetMin), [offsetMin, now]);
 
-  const select = (sel: Selection | null) => {
+  const snapshot = useMemo(() => {
+    const useRecorded = offsetMin > 0;
+    const traffic = useRecorded
+      ? replayPoint(recorded.entries, clock.epoch)?.response ?? live.traffic
+      : live.traffic;
+    const history: HistoryPoint[] = useRecorded
+      ? recorded.points.filter((p) => p.t <= clock.epoch)
+      : recorded.points;
+
+    return buildSnapshot({
+      clock,
+      traffic,
+      weather: live.weather,
+      holidays: live.holidays?.holidays ?? [],
+      holidaysStatus: live.holidays?.detail ?? null,
+      incidents: live.incidents?.incidents ?? [],
+      incidentsStatus: live.incidents?.detail ?? null,
+      status: live.status,
+      route: live.route?.route ?? null,
+      routeStatus: live.route && live.route.route === null ? live.route.detail : null,
+      history,
+      loading: live.loading,
+      errors: live.errors,
+    });
+  }, [clock, offsetMin, recorded, live.traffic, live.weather, live.holidays, live.incidents, live.status, live.route, live.loading, live.errors]);
+
+  const select = useCallback((sel: Selection | null) => {
     setSelected(sel);
     if (sel && window.innerWidth < 900) setPanelOpen(false);
-  };
+  }, []);
 
   const switchTab = (t: Tab) => {
     setTab(t);
@@ -79,6 +121,8 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
+  const setEnds = (fromId: string, toId: string) => setRouteEnds({ fromId, toId });
+
   return (
     <div className="app">
       <Header
@@ -88,11 +132,13 @@ export default function App() {
         onLang={setLang}
         theme={theme}
         onTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-        offsetMin={offsetMin}
         onOffset={setOffsetMin}
         playing={playing}
         onPlaying={setPlaying}
-        onSelect={(s) => select(s)}
+        onSelect={select}
+        onRefresh={live.refresh}
+        refreshing={live.refreshing}
+        now={now}
       />
 
       <main className="workspace">
@@ -108,27 +154,58 @@ export default function App() {
               >
                 <span className="tab-glyph">{t.glyph}</span>
                 <span>{lang === "en" ? t.en : t.km}</span>
-                {t.id === "incidents" && <i className="tab-badge">{snapshot.incidents.length}</i>}
+                {t.id === "incidents" && snapshot.incidents.length > 0 && (
+                  <i className="tab-badge">{snapshot.incidents.length}</i>
+                )}
               </button>
             ))}
           </nav>
 
           <div className="panel-scroll">
             {tab === "dashboard" && (
-              <DashboardPanel clock={clock} snapshot={snapshot} lang={lang} onSelect={select} onTab={setTab} />
+              <DashboardPanel
+                snapshot={snapshot}
+                lang={lang}
+                onSelect={select}
+                onTab={switchTab}
+                now={now}
+                onRefresh={live.refresh}
+              />
             )}
             {tab === "roads" && <RoadsPanel snapshot={snapshot} lang={lang} onSelect={select} />}
             {tab === "hotspots" && <HotspotsPanel snapshot={snapshot} lang={lang} onSelect={select} />}
-            {tab === "incidents" && <IncidentsPanel snapshot={snapshot} lang={lang} onSelect={select} />}
-            {tab === "trip" && <TripPanel clock={clock} snapshot={snapshot} lang={lang} onSelect={select} />}
+            {tab === "incidents" && <IncidentsPanel snapshot={snapshot} lang={lang} onSelect={select} now={now} />}
+            {tab === "trip" && (
+              <TripPanel
+                snapshot={snapshot}
+                lang={lang}
+                onSelect={select}
+                fromId={routeEnds.fromId}
+                toId={routeEnds.toId}
+                onEnds={setEnds}
+              />
+            )}
           </div>
 
           <div className="sidebar-foot">
             <span>
-              <i className="live-dot on" /> {clock.hourLabel} ICT
+              <i className={`live-dot ${snapshot.national.realtime && clock.mode === "live" ? "on" : "off"}`} />{" "}
+              {clock.hourLabel} ICT
             </span>
             <span className="foot-sep">·</span>
-            <span>{lang === "en" ? "Simulated live feed" : "ទិន្នន័យគំរូ"}</span>
+            <span>
+              {live.loading
+                ? lang === "en"
+                  ? "loading providers…"
+                  : "កំពុងផ្ទុក…"
+                : snapshot.national.realtime
+                  ? lang === "en"
+                    ? `${snapshot.national.measured} measured points`
+                    : `${snapshot.national.measured} ចំណុច`
+                  : lang === "en"
+                    ? "no live flow feed"
+                    : "គ្មានទិន្នន័យផ្ទាល់"}
+            </span>
           </div>
         </aside>
 
@@ -148,13 +225,35 @@ export default function App() {
 
           <div className="map-legend">
             <div className="legend-scale">
-              <span><i style={{ background: "#22c55e" }} />{lang === "en" ? "Light" : "ស្រាល"}</span>
-              <span><i style={{ background: "#eab308" }} />{lang === "en" ? "Moderate" : "មធ្យម"}</span>
-              <span><i style={{ background: "#f97316" }} />{lang === "en" ? "Heavy" : "ធ្ងន់"}</span>
-              <span><i style={{ background: "#ef4444" }} />{lang === "en" ? "Severe" : "ធ្ងន់ធ្ងរ"}</span>
+              <span>
+                <i style={{ background: "#22c55e" }} />
+                {lang === "en" ? "Free flow" : "ស្រួល"}
+              </span>
+              <span>
+                <i style={{ background: "#eab308" }} />
+                {lang === "en" ? "Slow" : "យឺត"}
+              </span>
+              <span>
+                <i style={{ background: "#f97316" }} />
+                {lang === "en" ? "Heavy" : "ធ្ងន់"}
+              </span>
+              <span>
+                <i style={{ background: "#ef4444" }} />
+                {lang === "en" ? "Severe" : "ធ្ងន់ធ្ងរ"}
+              </span>
+              <span className="unknown-legend">
+                <i />
+                {lang === "en" ? "No data" : "គ្មានទិន្នន័យ"}
+              </span>
             </div>
             <span className="legend-note">
-              {lang === "en" ? "colour = live load" : "ពណ៌ = បន្ទុកផ្ទាល់"}
+              {snapshot.national.realtime
+                ? lang === "en"
+                  ? `colour = measured speed · ${snapshot.national.source}`
+                  : `ពណ៌ = ល្បឿនវាស់ · ${snapshot.national.source}`
+                : lang === "en"
+                  ? "no traffic provider connected"
+                  : "មិនមានប្រភពចរាចរណ៍"}
             </span>
           </div>
 
@@ -168,7 +267,7 @@ export default function App() {
                 {(
                   [
                     ["roads", lang === "en" ? "National corridors" : "ផ្លូវជាតិ"],
-                    ["hotspots", lang === "en" ? "Live junctions" : "ចំណុចប្រសព្វ"],
+                    ["hotspots", lang === "en" ? "Probe points" : "ចំណុចវាស់"],
                     ["incidents", lang === "en" ? "Incidents" : "ហេតុការណ៍"],
                   ] as [keyof LayerToggles, string][]
                 ).map(([key, label]) => (
@@ -183,7 +282,7 @@ export default function App() {
                   </label>
                 ))}
                 <div className="layers-hint">
-                  {lang === "en" ? "Junction dots appear from zoom 9." : "ចំណុចបង្ហាញពីហ្សូម ៩។"}
+                  {lang === "en" ? "Probe dots appear from zoom 8.6." : "ចំណុចបង្ហាញពីហ្សូម ៨.៦។"}
                 </div>
               </div>
             )}
@@ -193,10 +292,10 @@ export default function App() {
             <DetailDrawer
               selection={selected}
               snapshot={snapshot}
-              clock={clock}
               lang={lang}
               onClose={() => setSelected(null)}
               onSelect={select}
+              now={now}
             />
           )}
         </section>

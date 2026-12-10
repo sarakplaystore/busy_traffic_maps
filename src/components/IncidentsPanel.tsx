@@ -1,55 +1,44 @@
 import { useMemo, useState } from "react";
-import { EVENTS, levelColor, type Incident, type IncidentType, type Snapshot } from "../lib/sim";
+import {
+  INCIDENT_META,
+  timeAgo,
+  upcomingHolidays,
+  type IncidentCategory,
+  type LiveIncident,
+  type LiveSnapshot,
+} from "../lib/live";
 import type { Lang, Selection } from "../types";
-import { AlertIcon, ClockIcon, ConstructionIcon, RainIcon, RoadIcon } from "./icons";
-import { SectionHead } from "./ui";
-
-const TYPE_META: Record<IncidentType, { en: string; km: string; color: string }> = {
-  construction: { en: "Works", km: "ការងារ", color: "#f59e0b" },
-  flood: { en: "Flooding", km: "ទឹកជំនន់", color: "#38bdf8" },
-  crash: { en: "Collision", km: "ប៉ះទង្គិច", color: "#ef4444" },
-  breakdown: { en: "Breakdown", km: "ខូច", color: "#a78bfa" },
-  checkpoint: { en: "Checkpoint", km: "ត្រួតពិនិត្យ", color: "#94a3b8" },
-  procession: { en: "Convoy", km: "ក្បួន", color: "#f472b6" },
-};
-
-const SEV_LABEL = ["", "low", "medium", "high"];
+import { AlertIcon, CalendarIcon, ClockIcon, RoadIcon } from "./icons";
+import { SectionHead, SourceLine } from "./ui";
 
 export function IncidentsPanel({
   snapshot,
   lang,
   onSelect,
+  now,
 }: {
-  snapshot: Snapshot;
+  snapshot: LiveSnapshot;
   lang: Lang;
   onSelect: (s: Selection) => void;
+  now: number;
 }) {
-  const [filter, setFilter] = useState<IncidentType | "all">("all");
-  const [today] = useState(() => new Date());
+  const [filter, setFilter] = useState<IncidentCategory | "all">("all");
 
   const incidents = useMemo(
-    () => (filter === "all" ? snapshot.incidents : snapshot.incidents.filter((i) => i.type === filter)),
-    [snapshot, filter],
+    () => (filter === "all" ? snapshot.incidents : snapshot.incidents.filter((i) => i.category === filter)),
+    [snapshot.incidents, filter],
   );
 
-  const upcoming = useMemo(() => {
-    const now = snapshot.clock;
-    const dayMs = 86400000;
-    const startOfToday = Date.UTC(now.ict.getUTCFullYear(), now.ict.getUTCMonth(), now.ict.getUTCDate());
-    return EVENTS.map((e) => {
-      const target = Date.parse(`${e.date}T00:00:00Z`);
-      return { ...e, inDays: Math.round((target - startOfToday) / dayMs) };
-    })
-      .filter((e) => e.inDays >= -1 && e.inDays <= 75)
-      .sort((a, b) => a.inDays - b.inDays)
-      .slice(0, 6);
-  }, [snapshot.clock]);
-
   const counts = useMemo(() => {
-    const map = new Map<IncidentType, number>();
-    for (const i of snapshot.incidents) map.set(i.type, (map.get(i.type) ?? 0) + 1);
+    const map = new Map<IncidentCategory, number>();
+    for (const i of snapshot.incidents) map.set(i.category, (map.get(i.category) ?? 0) + 1);
     return map;
   }, [snapshot.incidents]);
+
+  const holidays = useMemo(() => upcomingHolidays(snapshot.holidays, snapshot.clock, 6), [snapshot.holidays, snapshot.clock]);
+  const incidentsNote = snapshot.providers.find((p) => p.id === "incidents");
+  const holidaysNote = snapshot.providers.find((p) => p.id === "holidays");
+  const incidentsOk = incidentsNote?.configured ?? false;
 
   return (
     <div className="panel-body">
@@ -59,7 +48,8 @@ export function IncidentsPanel({
             <>
               {lang === "en" ? "Incident feed" : "ព័ត៌មានហេតុការណ៍"}
               <small>
-                {snapshot.incidents.length} {lang === "en" ? "active · updated" : "សកម្ម"} {snapshot.clock.hourLabel}
+                {snapshot.incidents.length} {lang === "en" ? "reported" : "បានរាយការណ៍"}
+                {snapshot.incidentsStatus ? ` · ${snapshot.incidentsStatus}` : ""}
               </small>
             </>
           }
@@ -68,103 +58,128 @@ export function IncidentsPanel({
           <button className={`chip ${filter === "all" ? "on" : ""}`} onClick={() => setFilter("all")}>
             {lang === "en" ? "All" : "ទាំងអស់"} <b>{snapshot.incidents.length}</b>
           </button>
-          {(Object.keys(TYPE_META) as IncidentType[])
-            .filter((t) => (counts.get(t) ?? 0) > 0 || filter === t)
-            .map((t) => (
+          {(Object.keys(INCIDENT_META) as IncidentCategory[])
+            .filter((c) => (counts.get(c) ?? 0) > 0 || filter === c)
+            .map((c) => (
               <button
-                key={t}
-                className={`chip ${filter === t ? "on" : ""}`}
-                onClick={() => setFilter(t)}
-                style={filter === t ? { borderColor: TYPE_META[t].color, color: TYPE_META[t].color } : undefined}
+                key={c}
+                className={`chip ${filter === c ? "on" : ""}`}
+                onClick={() => setFilter(c)}
+                style={filter === c ? { borderColor: INCIDENT_META[c].color, color: INCIDENT_META[c].color } : undefined}
               >
-                <i style={{ background: TYPE_META[t].color }} />
-                {lang === "en" ? TYPE_META[t].en : TYPE_META[t].km}
-                <b>{counts.get(t) ?? 0}</b>
+                <i style={{ background: INCIDENT_META[c].color }} />
+                {lang === "en" ? INCIDENT_META[c].en : INCIDENT_META[c].km}
+                <b>{counts.get(c) ?? 0}</b>
               </button>
             ))}
         </div>
-        <div className="incident-list">
-          {incidents.map((inc) => (
-            <IncidentRow key={inc.id} inc={inc} lang={lang} onSelect={onSelect} />
-          ))}
-          {incidents.length === 0 && (
-            <div className="empty-inline">
-              <AlertIcon size={18} />
-              {lang === "en" ? "No incidents of this type right now." : "គ្មានហេតុការណ៍ប្រភេទនេះទេ។"}
-            </div>
-          )}
-        </div>
+
+        {snapshot.incidents.length === 0 ? (
+          <SourceLine tone={incidentsOk ? "muted" : "warn"}>
+            {incidentsOk
+              ? lang === "en"
+                ? "TomTom reports no active incidents inside Cambodia right now."
+                : "TomTom មិនរាយការណ៍ហេតុការណ៍សកម្មនៅកម្ពុជាទេ។"
+              : lang === "en"
+                ? "No incident provider configured — this feed stays empty rather than showing sample events."
+                : "គ្មានប្រភពហេតុការណ៍ — បញ្ជីនេះទទេវិញ មិនបង្ហាញព្រឹត្តិការណ៍គំរូទេ។"}
+          </SourceLine>
+        ) : (
+          <div className="incident-list">
+            {incidents.map((inc) => (
+              <IncidentRow key={inc.id} inc={inc} lang={lang} now={now} onSelect={onSelect} />
+            ))}
+            {incidents.length === 0 && (
+              <div className="empty-inline">
+                <AlertIcon size={18} />
+                {lang === "en" ? "No incidents of this type right now." : "គ្មានហេតុការណ៍ប្រភេទនេះទេ។"}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="card">
         <SectionHead
           title={
             <>
-              {lang === "en" ? "Demand calendar" : "ប្រតិទិនតម្រូវការ"}
-              <small>{lang === "en" ? "holidays, festivals & events" : "បុណ្យ និងព្រឹត្តិការណ៍"}</small>
+              {lang === "en" ? "Public holidays" : "ថ្ងៃឈប់សម្រាក"}
+              <small>{holidaysNote?.detail ?? "Nager.Date"}</small>
             </>
           }
+          action={<CalendarIcon size={14} />}
         />
-        <div className="event-list">
-          {upcoming.map((e) => (
-            <div key={e.id} className={`event-row ev-${e.icon}`}>
-              <span className="event-date">
-                <b>{e.inDays === 0 ? (lang === "en" ? "Today" : "ថ្ងៃនេះ") : e.inDays === 1 ? (lang === "en" ? "Tmrw" : "ថ្ងៃស្អែក") : `${e.inDays}d`}</b>
-                <small>{e.date.slice(5)}</small>
-              </span>
-              <span className="event-text">
-                <b>{lang === "en" ? e.titleEn : e.titleKm}</b>
-                <small>
-                  {e.city} · +{Math.round((e.demand - 1) * 100)}% demand
-                </small>
-              </span>
-              <span className="event-icon">
-                {e.icon === "holiday" ? "🪔" : e.icon === "race" ? "🏃" : e.icon === "concert" ? "🎤" : e.icon === "market" ? "🛍" : "🎪"}
-              </span>
-            </div>
-          ))}
-          {upcoming.length === 0 && (
-            <div className="empty-inline">
-              <ClockIcon size={16} /> {lang === "en" ? "No major events in the next 75 days." : "គ្មានព្រឹត្តិការណ៍ធំក្នុង ៧៥ ថ្ងៃ។"}
-            </div>
-          )}
-        </div>
+        {holidays.length ? (
+          <div className="event-list">
+            {holidays.map(({ holiday, daysAway, dateLabel }) => (
+              <div key={`${holiday.date}-${holiday.name}`} className="event-row">
+                <span className="event-date">
+                  <b>{daysAway === 0 ? (lang === "en" ? "Today" : "ថ្ងៃនេះ") : daysAway === 1 ? (lang === "en" ? "Tmrw" : "ស្អែក") : `${daysAway}d`}</b>
+                  <small>{dateLabel}</small>
+                </span>
+                <span className="event-text">
+                  <b>{holiday.nameEn}</b>
+                  <small>
+                    {holiday.localName ?? ""}
+                    {holiday.localName ? " · " : ""}
+                    {holiday.type}
+                  </small>
+                </span>
+                <span className="event-icon">🪔</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <SourceLine tone="warn">
+            {lang === "en"
+              ? "Holiday feed unavailable right now — no dates are filled in."
+              : "គ្មានទិន្នន័យថ្ងៃឈប់សម្រាកទេ។"}
+          </SourceLine>
+        )}
         <p className="fine-print">
-          <RainIcon size={12} />{" "}
-          {today.getTime() > 0 &&
-            (lang === "en"
-              ? "Flood alerts rise automatically when a monsoon cell overlaps a junction."
-              : "ការជូនដំណឹងទឹកជំនន់កើនឡើងដោយស្វ័យប្រវត្តិពេលមានភ្លៀង។")}
+          <ClockIcon size={12} />{" "}
+          {lang === "en"
+            ? "These are official public holidays from Nager.Date; no traffic effect is estimated."
+            : "ថ្ងៃឈប់សម្រាកផ្លូវការពី Nager.Date។ ឥទ្ធិពលចរាចរណ៍មិនត្រូវបានប៉ាន់ស្មានទេ។"}
         </p>
       </section>
     </div>
   );
 }
 
-function IncidentRow({ inc, lang, onSelect }: { inc: Incident; lang: Lang; onSelect: (s: Selection) => void }) {
-  const meta = TYPE_META[inc.type];
+function IncidentRow({
+  inc,
+  lang,
+  now,
+  onSelect,
+}: {
+  inc: LiveIncident;
+  lang: Lang;
+  now: number;
+  onSelect: (s: Selection) => void;
+}) {
+  const meta = INCIDENT_META[inc.category];
   return (
-    <button className="incident-row" onClick={() => inc.areaId !== "works" && onSelect({ kind: "area", id: inc.areaId })}>
+    <button className="incident-row" onClick={() => onSelect({ kind: "incident", id: inc.id })}>
       <span className="inc-sev" style={{ background: `${meta.color}22`, color: meta.color, borderColor: `${meta.color}55` }}>
-        {inc.type === "construction" ? <ConstructionIcon size={15} /> : inc.type === "flood" ? <RainIcon size={15} /> : <AlertIcon size={15} />}
+        {meta.glyph}
       </span>
       <span className="inc-main">
-        <b>
-          {lang === "en" ? inc.titleEn : inc.titleKm}
-          {inc.planned && <em className="planned">planned</em>}
-        </b>
+        <b>{inc.title}</b>
         <small>
-          <RoadIcon size={11} /> {inc.road} · {inc.areaName} · {inc.started}
+          <RoadIcon size={11} /> {inc.road || inc.from || "—"} · {inc.description || inc.provider} · {timeAgo(inc.startTime, now)}
         </small>
         <span className="inc-tags">
-          <i style={{ background: `${meta.color}22`, color: meta.color }}>{lang === "en" ? meta.en : meta.km}</i>
-          <i className="sev" style={{ color: levelColor((inc.severity + 1) as 2 | 3 | 4) }}>
-            {SEV_LABEL[inc.severity]} severity
+          <i style={{ background: `${meta.color}22`, color: meta.color }}>
+            {lang === "en" ? meta.en : meta.km}
           </i>
+          {inc.lengthKm !== null && (
+            <i className="sev">{inc.lengthKm.toFixed(1)} km</i>
+          )}
         </span>
       </span>
       <span className="inc-time">
-        <b>+{inc.delayMin}</b>
+        <b>{inc.delayMin === null ? "—" : `+${inc.delayMin}`}</b>
         <small>min</small>
       </span>
     </button>

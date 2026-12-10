@@ -1,32 +1,39 @@
 import { useMemo, useState } from "react";
-import { ROADS, levelColor, type Snapshot } from "../lib/sim";
+import { ROADS, fmtKmh, fmtPct, levelColor, type LiveSnapshot } from "../lib/live";
 import type { Lang, Selection } from "../types";
 import { CarIcon, ClockIcon, RoadIcon } from "./icons";
-import { LevelPill, SectionHead } from "./ui";
+import { LevelPill, LoadBar, SectionHead, SourceLine } from "./ui";
 
-type SortKey = "load" | "delay" | "length";
+type SortKey = "load" | "speed" | "length";
 
 export function RoadsPanel({
   snapshot,
   lang,
   onSelect,
 }: {
-  snapshot: Snapshot;
+  snapshot: LiveSnapshot;
   lang: Lang;
   onSelect: (s: Selection) => void;
 }) {
   const [sort, setSort] = useState<SortKey>("load");
-  const [onlyBusy, setOnlyBusy] = useState(false);
+  const [onlyMeasured, setOnlyMeasured] = useState(false);
 
   const rows = useMemo(() => {
-    const list = ROADS.map((r) => ({ road: r, state: snapshot.roadStates[r.id] }));
-    const filtered = onlyBusy ? list.filter(({ state }) => state.level >= 3) : list;
+    const list = ROADS.map((road) => snapshot.roads[road.id] ?? null).filter(
+      (rv): rv is NonNullable<typeof rv> => rv !== null,
+    );
+    const filtered = onlyMeasured ? list.filter((rv) => rv.measured > 0) : list;
     return filtered.sort((a, b) => {
-      if (sort === "delay") return b.state.delayMin - a.state.delayMin;
+      if (sort === "speed") return (a.avgSpeedKmh ?? Infinity) - (b.avgSpeedKmh ?? Infinity);
       if (sort === "length") return b.road.lengthKm - a.road.lengthKm;
-      return b.state.utilization - a.state.utilization;
+      const aMeasured = a.avgRatio === null ? 1 : 0;
+      const bMeasured = b.avgRatio === null ? 1 : 0;
+      if (aMeasured !== bMeasured) return bMeasured - aMeasured;
+      return (a.avgRatio ?? 1) - (b.avgRatio ?? 1);
     });
-  }, [snapshot, sort, onlyBusy]);
+  }, [snapshot.roads, sort, onlyMeasured]);
+
+  const measuredCount = Object.values(snapshot.roads).filter((r) => r.measured > 0).length;
 
   return (
     <div className="panel-body">
@@ -35,7 +42,9 @@ export function RoadsPanel({
           title={
             <>
               {lang === "en" ? "National corridors" : "ផ្លូវជាតិ"}
-              <small>{lang === "en" ? "tap a road to inspect and fly to it" : "ចុចផ្លូវដើម្បីមើលលម្អិត"}</small>
+              <small>
+                {measuredCount} / {ROADS.length} {lang === "en" ? "measured now" : "បានវាស់"}
+              </small>
             </>
           }
         />
@@ -44,7 +53,7 @@ export function RoadsPanel({
             {(
               [
                 ["load", lang === "en" ? "Load" : "បន្ទុក"],
-                ["delay", lang === "en" ? "Delay" : "យឺត"],
+                ["speed", lang === "en" ? "Speed" : "ល្បឿន"],
                 ["length", lang === "en" ? "Length" : "ប្រវែង"],
               ] as [SortKey, string][]
             ).map(([key, label]) => (
@@ -54,57 +63,68 @@ export function RoadsPanel({
             ))}
           </div>
           <label className="switch-row">
-            <input type="checkbox" checked={onlyBusy} onChange={(e) => setOnlyBusy(e.target.checked)} />
+            <input type="checkbox" checked={onlyMeasured} onChange={(e) => setOnlyMeasured(e.target.checked)} />
             <span className="switch" />
-            <span>{lang === "en" ? "Busy only" : "កកកុញប៉ុណ្ណោះ"}</span>
+            <span>{lang === "en" ? "Measured only" : "វាស់ប៉ុណ្ណោះ"}</span>
           </label>
         </div>
         <div className="road-list">
-          {rows.map(({ road, state }) => (
-            <button key={road.id} className="road-card" onClick={() => onSelect({ kind: "road", id: road.id })}>
-              <div className="road-card-head">
-                <span
-                  className="road-code lg"
-                  style={{ borderColor: `${levelColor(state.level)}66`, color: levelColor(state.level) }}
-                >
-                  {road.code}
-                </span>
-                <div className="road-card-title">
-                  <b>{lang === "en" ? road.nameEn : road.nameKm}</b>
-                  <small>
-                    {lang === "en"
-                      ? `${road.lengthKm} km · ${road.lanes}-lane`
-                      : `${road.lengthKm} គ.ម · ${road.lanes} គន្លង`}
-                  </small>
+          {rows.map((rv) => {
+            const color = levelColor(rv.level);
+            const unmeasured = rv.measured === 0;
+            return (
+              <button key={rv.road.id} className={`road-card${unmeasured ? " unmeasured" : ""}`} onClick={() => onSelect({ kind: "road", id: rv.road.id })}>
+                <div className="road-card-head">
+                  <span className="road-code lg" style={{ borderColor: `${color}66`, color }}>
+                    {rv.road.code}
+                  </span>
+                  <div className="road-card-title">
+                    <b>{lang === "en" ? rv.road.nameEn : rv.road.nameKm}</b>
+                    <small>
+                      {lang === "en"
+                        ? `${rv.road.lengthKm} km · ${rv.road.lanes}-lane`
+                        : `${rv.road.lengthKm} គ.ម · ${rv.road.lanes} គន្លង`}
+                    </small>
+                  </div>
+                  <LevelPill level={rv.level} lang={lang} compact />
                 </div>
-                <LevelPill level={state.level} lang={lang} compact />
-              </div>
-              <div className="road-load">
-                <span className="bar-track">
-                  <i style={{ width: `${Math.min(100, state.utilization * 100)}%`, background: levelColor(state.level) }} />
-                </span>
-                <b style={{ color: levelColor(state.level) }}>{Math.round(state.utilization * 100)}%</b>
-              </div>
-              <div className="road-stats">
-                <span>
-                  <CarIcon size={13} /> {state.speed} km/h
-                </span>
-                <span>
-                  <ClockIcon size={13} /> {state.delayMin > 0 ? `+${state.delayMin} min` : "on time"}
-                </span>
-                <span>
-                  <RoadIcon size={13} />{" "}
-                  {state.slowSpots.length
-                    ? state.slowSpots.map((s) => s.label).join(" · ")
-                    : lang === "en"
-                      ? "no slow spots"
-                      : "គ្មានចំណុចយឺត"}
-                </span>
-              </div>
-            </button>
-          ))}
+                <div className="road-load">
+                  <LoadBar value={rv.avgRatio} level={rv.level} />
+                  <b style={{ color }}>{rv.avgRatio === null ? "—" : fmtPct(rv.avgRatio)}</b>
+                </div>
+                <div className="road-stats">
+                  <span>
+                    <CarIcon size={13} /> {fmtKmh(rv.avgSpeedKmh)}
+                  </span>
+                  <span>
+                    <ClockIcon size={13} /> {rv.measured} {lang === "en" ? "probes" : "ចំណុច"}
+                  </span>
+                  <span>
+                    <RoadIcon size={13} />{" "}
+                    {rv.slowPoints.length
+                      ? rv.slowPoints
+                          .slice(0, 2)
+                          .map((s) => `${s.name} · ${s.km} km`)
+                          .join(" · ")
+                      : unmeasured
+                        ? lang === "en"
+                          ? "no measurement"
+                          : "គ្មានទិន្នន័យ"
+                        : lang === "en"
+                          ? "free flow"
+                          : "ស្រួល"}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </section>
+      <SourceLine tone={snapshot.national.realtime ? "ok" : "warn"}>
+        {lang === "en"
+          ? "Percentages are provider speed ÷ free-flow speed, averaged over the probes measured on that road. Grey roads have no measurement."
+          : "ភាគរយ = ល្បឿនផ្តល់ដោយប្រភព ÷ ល្បឿនទំនេរ។ ផ្លូវពណ៌ប្រផេះមិនមានទិន្នន័យ។"}
+      </SourceLine>
     </div>
   );
 }

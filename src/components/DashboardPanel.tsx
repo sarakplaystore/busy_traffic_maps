@@ -1,223 +1,282 @@
 import { useMemo } from "react";
 import {
-  AREAS,
-  CITIES,
+  INCIDENT_META,
+  LEVEL_NAME,
   ROADS,
-  forecastArea,
+  forecastFor,
+  fmtKmh,
+  fmtPct,
   levelColor,
-  nationalHistory,
-  nationalScore,
-  shiftedClock,
-  type Clock,
-  type Snapshot,
-} from "../lib/sim";
-import type { Lang, Selection } from "../types";
+  sourceNotes,
+  timeAgo,
+  type LiveSnapshot,
+  type Prose,
+} from "../lib/live";
+import type { Lang, Selection, Tab } from "../types";
 import {
   AlertIcon,
+  CalendarIcon,
   CarIcon,
   ClockIcon,
   RainIcon,
   RoadIcon,
   TripIcon,
 } from "./icons";
-import { ForecastChart } from "./sparkline";
-import { Gauge, LevelPill, Metric, SectionHead, Trend } from "./ui";
-
-const INCIDENT_LABEL: Record<string, string> = {
-  construction: "Works",
-  flood: "Flood",
-  crash: "Collision",
-  breakdown: "Breakdown",
-  checkpoint: "Checkpoint",
-  procession: "Convoy",
-};
-
-const LEVEL_EN = ["Light", "Moderate", "Heavy", "Severe"] as const;
-const LEVEL_KM = ["ស្រាល", "មធ្យម", "ធ្ងន់", "ធ្ងន់ធ្ងរ"] as const;
+import { HistoryChart, RainChart } from "./sparkline";
+import { Gauge, LevelPill, LoadBar, Metric, SectionHead, SourceLine } from "./ui";
 
 interface Props {
-  clock: Clock;
-  snapshot: Snapshot;
+  snapshot: LiveSnapshot;
   lang: Lang;
   onSelect: (s: Selection) => void;
-  onTab: (t: "roads" | "hotspots" | "incidents" | "trip") => void;
+  onTab: (t: Tab) => void;
+  now: number;
+  onRefresh: () => void;
 }
 
-export function DashboardPanel({ clock, snapshot, lang, onSelect, onTab }: Props) {
-  const { national } = snapshot;
-  const trendValues = useMemo(() => nationalHistory(clock, 4).map((p) => p.score), [clock]);
-  const nowScore = nationalScore(clock);
-  const prevScore = nationalScore(shiftedClock(clock, -30));
-  const trend = nowScore - prevScore;
+const t = (lang: Lang, p: Prose) => (lang === "en" ? p.en : p.km);
 
-  const busiestCityState = useMemo(() => {
-    const pp = CITIES.find((c) => c.id === "pp");
-    if (!pp) return null;
-    return { city: pp, state: snapshot.cityStates.pp };
-  }, [snapshot]);
+export function DashboardPanel({ snapshot, lang, onSelect, onTab, now, onRefresh }: Props) {
+  const { national, clock } = snapshot;
+  const busyCity = useMemo(
+    () =>
+      Object.values(snapshot.cities)
+        .filter((c) => c.avgRatio !== null)
+        .sort((a, b) => (a.avgRatio ?? 1) - (b.avgRatio ?? 1))[0] ?? null,
+    [snapshot.cities],
+  );
 
-  const forecastPP = useMemo(() => {
-    const area = AREAS.find((a) => a.id === "h-monivong") ?? AREAS[0];
-    return forecastArea(area, clock, 12);
-  }, [clock]);
-  const peakPoint = useMemo(
-    () => [...forecastPP.slice(1)].sort((a, b) => b.utilization - a.utilization)[0],
-    [forecastPP],
+  const ppWeather = snapshot.cities.pp?.weather ?? null;
+  const ppForecast = useMemo(() => forecastFor(ppWeather), [ppWeather]);
+  const wettestHour = useMemo(
+    () =>
+      [...ppForecast]
+        .filter((h) => h.rainChance !== null)
+        .sort((a, b) => (b.rainChance ?? 0) - (a.rainChance ?? 0))[0] ?? null,
+    [ppForecast],
   );
 
   const worstRoads = useMemo(
     () =>
-      ROADS.map((r) => ({ road: r, state: snapshot.roadStates[r.id] }))
-        .sort((a, b) => b.state.utilization - a.state.utilization)
+      Object.values(snapshot.roads)
+        .filter((r) => r.measured > 0)
+        .sort((a, b) => (a.avgRatio ?? 1) - (b.avgRatio ?? 1) || a.road.code.localeCompare(b.road.code))
         .slice(0, 4),
-    [snapshot],
+    [snapshot.roads],
   );
 
-  const topIncidents = useMemo(() => snapshot.incidents.slice(0, 4), [snapshot]);
-
-  const busiestArea = national.busiestArea
-    ? AREAS.find((a) => a.id === national.busiestArea?.id)
-    : null;
+  const topIncidents = snapshot.incidents.slice(0, 4);
+  const notes = sourceNotes(snapshot);
+  const trafficNote = notes.find((n) => n.id === "traffic");
+  const incidentNote = notes.find((n) => n.id === "incidents");
+  const updated = timeAgo(snapshot.lastUpdated, now);
 
   return (
     <div className="panel-body">
       <section className="card status-card">
         <div className="status-top">
           <Gauge
-            value={national.utilization}
+            value={national.avgRatio}
             level={national.level}
-            label={lang === "en" ? LEVEL_EN[national.level - 1] : LEVEL_KM[national.level - 1]}
-            sublabel={lang === "en" ? "national congestion index" : "សន្ទស្សន៍កកកុញជាតិ"}
+            label={national.level === 0 ? (lang === "en" ? "Unmeasured" : "មិនបានវាស់") : t(lang, LEVEL_NAME[national.level])}
+            sublabel={lang === "en" ? "measured speed / free flow" : "ល្បឿនវាស់ / ល្បឿនទំនេរ"}
           />
           <div className="status-stats">
             <div className="status-row">
-              <span>{lang === "en" ? "Network speed" : "ល្បឿនបណ្តាញ"}</span>
-              <b>{national.avgSpeed} km/h</b>
+              <span>{lang === "en" ? "Mean speed" : "ល្បឿនមធ្យម"}</span>
+              <b>{fmtKmh(national.avgSpeedKmh)}</b>
+            </div>
+            <div className="status-row">
+              <span>{lang === "en" ? "Probes measured" : "ចំណុចបានវាស់"}</span>
+              <b>
+                {national.measured}
+                <small> / {national.budget}</small>
+              </b>
+            </div>
+            <div className="status-row">
+              <span>{lang === "en" ? "Congested probes" : "ចំណុចកកកុញ"}</span>
+              <b style={{ color: national.congested ? "#f97316" : undefined }}>{national.congested}</b>
             </div>
             <div className="status-row">
               <span>{lang === "en" ? "Incidents" : "ហេតុការណ៍"}</span>
-              <b>{national.incidents}</b>
-            </div>
-            <div className="status-row">
-              <span>{lang === "en" ? "Trend 30m" : "និន្នាការ ៣០នាទី"}</span>
-              <Trend value={trend} />
-            </div>
-            <div className="mini-spark" aria-hidden>
-              <svg viewBox={`0 0 ${trendValues.length * 6} 30`} preserveAspectRatio="none">
-                {trendValues.map((p, i) => (
-                  <rect
-                    key={i}
-                    x={i * 6 + 1}
-                    width="4"
-                    y={30 - p * 26}
-                    height={p * 26}
-                    rx="1.3"
-                    fill={levelColor(national.level)}
-                    opacity={0.25 + (i / trendValues.length) * 0.65}
-                  />
-                ))}
-              </svg>
+              <b>{snapshot.incidents.length}</b>
             </div>
           </div>
         </div>
-        {busiestArea && national.busiestArea && (
-          <button className="busiest" onClick={() => onSelect({ kind: "area", id: busiestArea.id })}>
+
+        {snapshot.history.length > 1 ? (
+          <div className="history-strip">
+            <div className="history-head">
+              <span>
+                {lang === "en" ? "Measured this session" : "បានវាស់ក្នុងវគ្គនេះ"} · {snapshot.history.length}
+              </span>
+              <small>{updated ? `${lang === "en" ? "last " : "ចុងក្រោយ "}${updated}` : ""}</small>
+            </div>
+            <HistoryChart values={snapshot.history.map((h) => h.ratio)} />
+          </div>
+        ) : (
+          <SourceLine tone={national.realtime ? "ok" : "warn"}>
+            {national.realtime
+              ? lang === "en"
+                ? `Measuring ${national.measured} probe points via ${national.source}. The session chart grows with every reading.`
+                : `កំពុងវាស់ ${national.measured} ចំណុចតាម ${national.source}។`
+              : lang === "en"
+                ? "No traffic measurements yet — no congestion value is shown until a provider reports one."
+                : "មិនមានទិន្នន័យចរាចរណ៍ទេ — មិនបង្ហាញលេខរហូតដល់មានប្រភពពិត។"}
+          </SourceLine>
+        )}
+
+        {national.worstProbe && national.worstProbe.sample && (
+          <button className="busiest" onClick={() => onSelect({ kind: "probe", id: national.worstProbe!.id })}>
             <span className="busiest-label">
-              <AlertIcon size={14} /> {lang === "en" ? "Busiest right now" : "កកកុញបំផុតឥឡូវ"}
+              <AlertIcon size={14} /> {lang === "en" ? "Slowest measured point" : "ចំណុចយឺតបំផុត"}
             </span>
             <span className="busiest-name">
-              <b>{lang === "en" ? busiestArea.nameEn : busiestArea.nameKm}</b>
-              <small>{busiestArea.city}</small>
-              <LevelPill level={national.busiestArea.level} lang={lang} compact />
+              <b>{lang === "en" ? national.worstProbe.nameEn : national.worstProbe.nameKm}</b>
+              <small>
+                {national.worstProbe.city} · {fmtKmh(national.worstProbe.sample.speedKmh)} /{" "}
+                {fmtKmh(national.worstProbe.sample.freeFlowKmh)} free
+              </small>
+              <LevelPill level={national.worstProbe.level} lang={lang} compact />
             </span>
           </button>
         )}
       </section>
 
+      {trafficNote && !national.realtime && (
+        <section className="card setup-card">
+          <SectionHead
+            title={
+              <>
+                {lang === "en" ? "Live traffic needs a key" : "ត្រូវការសោ API"}
+                <small>{lang === "en" ? "one server-side env var" : "បរិស្ថានមួយនៅម៉ាស៊ីនមេ"}</small>
+              </>
+            }
+          />
+          <p>
+            {lang === "en" ? (
+              <>
+                Flow measurements come from TomTom (or HERE). Add <code>TOMTOM_API_KEY</code> to this
+                project's environment variables in Vercel and redeploy — the key is only read inside{" "}
+                <code>api/traffic.ts</code>, never in the browser.
+              </>
+            ) : (
+              <>
+                ទិន្នន័យលំហូរមកពី TomTom ឬ HERE។ បន្ថែម <code>TOMTOM_API_KEY</code> ក្នុង Vercel។
+              </>
+            )}
+          </p>
+          <SourceLine tone="warn">{trafficNote.detail}</SourceLine>
+          <div className="setup-actions">
+            <button className="link-btn" onClick={onRefresh}>
+              {lang === "en" ? "Re-check providers" : "ពិនិត្យឡើងវិញ"} ↻
+            </button>
+            {trafficNote.docs && (
+              <a className="link-btn" href={trafficNote.docs} target="_blank" rel="noreferrer">
+                {lang === "en" ? "Get a key" : "យកសោ"} ↗
+              </a>
+            )}
+          </div>
+        </section>
+      )}
+
       <section className="card">
         <SectionHead
           title={
             <>
-              {lang === "en" ? "Next 12 hours" : "១២ ម៉ោងបន្ទាប់"}
-              <small>{lang === "en" ? "Monivong Blvd forecast" : "ការព្យាករណ៍មហាវិថីមុនីវង្ស"}</small>
+              {lang === "en" ? "Rain · next 12 h" : "ភ្លៀង · ១២ ម៉ោង"}
+              <small>
+                {ppWeather
+                  ? `${ppWeather.name === "pp" ? (lang === "en" ? "Phnom Penh" : "ភ្នំពេញ") : ppWeather.name} · Open-Meteo`
+                  : lang === "en"
+                    ? "waiting for forecast"
+                    : "កំពុងរង់ចាំ"}
+              </small>
             </>
           }
           action={
-            <span className="legend-inline">
-              <i className="lg-line" /> {lang === "en" ? "load" : "បន្ទុក"}
-              <i className="lg-rain" /> {lang === "en" ? "rain" : "ភ្លៀង"}
-            </span>
+            ppWeather ? (
+              <span className="legend-inline">
+                <i className="lg-rain" /> {(ppWeather.precipitationMm ?? 0).toFixed(1)} mm now
+              </span>
+            ) : undefined
           }
         />
-        <ForecastChart points={forecastPP} />
-        <div className="forecast-note">
-          <ClockIcon size={13} />
-          {peakPoint && (
-            <span>
-              {lang === "en" ? "Peak " : "កំពូល "}
-              <b>{peakPoint.hourLabel}</b> at {Math.round(peakPoint.utilization * 100)}%
-            </span>
-          )}
-        </div>
+        {ppForecast.length > 1 ? (
+          <>
+            <RainChart hours={ppForecast} lang={lang} />
+            <div className="forecast-note">
+              <ClockIcon size={13} />
+              {wettestHour && (
+                <span>
+                  {lang === "en" ? "Wettest " : "ភ្លៀងច្រើនបំផុត "}
+                  <b>{wettestHour.hourLabel}</b> · {Math.round((wettestHour.rainChance ?? 0) * 100)}%
+                  {wettestHour.precipMm !== null ? ` (${wettestHour.precipMm.toFixed(1)} mm)` : ""}
+                </span>
+              )}
+            </div>
+          </>
+        ) : (
+          <SourceLine tone="warn">
+            {lang === "en"
+              ? "Hourly forecast unavailable right now. Rain is never estimated."
+              : "មិនមានការព្យាករណ៍ម៉ោងទេ។ ភ្លៀងមិនត្រូវបានប៉ាន់ស្មានទេ។"}
+          </SourceLine>
+        )}
       </section>
 
       <div className="metric-grid">
         <Metric
-          label={lang === "en" ? "Junctions live" : "ចំណុចបន្តបន្ទាប់"}
-          value={AREAS.length}
-          hint={`${ROADS.length} ${lang === "en" ? "corridors" : "ផ្លូវជាតិ"}`}
+          label={lang === "en" ? "Coverage" : "ការគ្របដណ្តប់"}
+          value={fmtPct(national.coverage)}
+          hint={`${national.measured}/${national.budget} ${lang === "en" ? "probe points" : "ចំណុច"}`}
           icon={<CarIcon size={14} />}
         />
         <Metric
-          label={lang === "en" ? "Avg. delay / corridor" : "ការយឺតយ៉ាវ / ផ្លូវ"}
-          value={national.delayedMinutes}
-          unit="min"
-          icon={<ClockIcon size={14} />}
+          label={lang === "en" ? "Slowest corridor" : "ផ្លូវយឺតបំផុត"}
+          value={national.worstRoad?.road.code ?? "—"}
+          accent={national.worstRoad ? levelColor(national.worstRoad.level) : undefined}
+          hint={national.worstRoad ? `${fmtPct(national.worstRoad.avgRatio)} · ${fmtKmh(national.worstRoad.avgSpeedKmh)}` : lang === "en" ? "no corridor measured" : "គ្មានទិន្នន័យ"}
+          icon={<RoadIcon size={14} />}
         />
         <Metric
           label={lang === "en" ? "Provinces with rain" : "ខេត្តមានភ្លៀង"}
-          value={Math.round(national.rainShare * CITIES.length)}
-          hint={`${Math.round(national.rainShare * 100)}%`}
+          value={snapshot.weather ? national.rainyCities : "—"}
+          hint={snapshot.weather ? `of ${snapshot.weather.points.length}` : lang === "en" ? "weather offline" : "គ្មានទិន្នន័យ"}
           icon={<RainIcon size={14} />}
         />
         <Metric
-          label={lang === "en" ? "Busiest corridor" : "ផ្លូវកកកុញបំផុត"}
-          value={national.busiestRoad?.code ?? "—"}
-          accent={national.busiestRoad ? levelColor(national.busiestRoad.level) : undefined}
-          icon={<RoadIcon size={14} />}
+          label={lang === "en" ? "Next holiday" : "បុណ្យបន្ទាប់"}
+          value={nextHolidayLabel(snapshot, lang)}
+          hint={snapshot.holidays.length ? `${snapshot.holidays.length} in ${new Date().getUTCFullYear()}` : lang === "en" ? "holiday feed offline" : "គ្មានទិន្នន័យ"}
+          icon={<CalendarIcon size={14} />}
         />
       </div>
 
-      {busiestCityState && (
+      {busyCity && (
         <section className="card pp-card">
           <div className="pp-head">
             <div>
-              <span className="eyebrow">{lang === "en" ? "Capital" : "រាជធានី"}</span>
-              <h3>{lang === "en" ? "Phnom Penh" : "ភ្នំពេញ"}</h3>
+              <span className="eyebrow">{lang === "en" ? "Slowest province" : "ខេត្តយឺតបំផុត"}</span>
+              <h3>{lang === "en" ? busyCity.nameEn : busyCity.nameKm}</h3>
             </div>
             <div className="pp-score">
-              <b style={{ color: levelColor(busiestCityState.state.level) }}>
-                {Math.round(busiestCityState.state.utilization * 100)}
-              </b>
-              <small>{lang === "en" ? "index" : "សន្ទស្សន៍"}</small>
+              <b style={{ color: levelColor(busyCity.level) }}>{Math.round((busyCity.avgRatio ?? 0) * 100)}</b>
+              <small>{lang === "en" ? "% of free flow" : "% នៃល្បឿនទំនេរ"}</small>
             </div>
           </div>
           <div className="pp-bars">
-            {CITIES.filter((c) => snapshot.cityStates[c.id] && !["pp"].includes(c.id))
-              .sort((a, b) => snapshot.cityStates[b.id].utilization - snapshot.cityStates[a.id].utilization)
-              .slice(0, 5)
-              .map((c) => {
-                const st = snapshot.cityStates[c.id];
-                return (
-                  <button key={c.id} className="bar-row" onClick={() => onSelect({ kind: "city", id: c.id })}>
-                    <span className="bar-name">{lang === "en" ? c.nameEn : c.nameKm}</span>
-                    <span className="bar-track">
-                      <i style={{ width: `${Math.min(100, st.utilization * 100)}%`, background: levelColor(st.level) }} />
-                    </span>
-                    <b style={{ color: levelColor(st.level) }}>{Math.round(st.utilization * 100)}</b>
-                  </button>
-                );
-              })}
+            {Object.values(snapshot.cities)
+              .filter((c) => c.measured > 0)
+              .sort((a, b) => (a.avgRatio ?? 1) - (b.avgRatio ?? 1))
+              .slice(0, 6)
+              .map((c) => (
+                <button key={c.id} className="bar-row" onClick={() => onSelect({ kind: "city", id: c.id })}>
+                  <span className="bar-name">{lang === "en" ? c.nameEn : c.nameKm}</span>
+                  <LoadBar value={c.avgRatio} level={c.level} />
+                  <b style={{ color: levelColor(c.level) }}>{Math.round((c.avgRatio ?? 0) * 100)}</b>
+                </button>
+              ))}
           </div>
         </section>
       )}
@@ -231,49 +290,75 @@ export function DashboardPanel({ clock, snapshot, lang, onSelect, onTab }: Props
             </button>
           }
         />
-        <div className="road-mini-list">
-          {worstRoads.map(({ road, state }) => (
-            <button key={road.id} className="road-mini" onClick={() => onSelect({ kind: "road", id: road.id })}>
-              <span className="road-code" style={{ borderColor: `${levelColor(state.level)}66`, color: levelColor(state.level) }}>
-                {road.code}
-              </span>
-              <span className="road-mini-text">
-                <b>
-                  {lang === "en" ? road.from : road.nameKm.split(" – ")[0]} → {lang === "en" ? road.to : road.nameKm.split(" – ").slice(-1)[0]}
-                </b>
-                <small>
-                  {state.speed} km/h · {state.delayMin > 0 ? `+${state.delayMin} min` : "free flow"}
-                </small>
-              </span>
-              <LevelPill level={state.level} lang={lang} compact />
-            </button>
-          ))}
-        </div>
+        {worstRoads.length ? (
+          <div className="road-mini-list">
+            {worstRoads.map((rv) => (
+              <button key={rv.road.id} className="road-mini" onClick={() => onSelect({ kind: "road", id: rv.road.id })}>
+                <span className="road-code" style={{ borderColor: `${levelColor(rv.level)}66`, color: levelColor(rv.level) }}>
+                  {rv.road.code}
+                </span>
+                <span className="road-mini-text">
+                  <b>
+                    {lang === "en" ? rv.road.from : rv.road.nameKm.split(" – ")[0]} →{" "}
+                    {lang === "en" ? rv.road.to : rv.road.nameKm.split(" – ").slice(-1)[0]}
+                  </b>
+                  <small>
+                    {fmtKmh(rv.avgSpeedKmh)} · {fmtPct(rv.avgRatio)} free flow · {rv.measured} probes
+                  </small>
+                </span>
+                <LevelPill level={rv.level} lang={lang} compact />
+              </button>
+            ))}
+          </div>
+        ) : (
+          <SourceLine tone="warn">
+            {lang === "en"
+              ? `${ROADS.length} national corridors are mapped, none measured yet.`
+              : `ផ្លូវជាតិ ${ROADS.length} ត្រូវបានគូស ប៉ុន្តែមិនទាន់វាស់។`}
+          </SourceLine>
+        )}
       </section>
 
       <section className="card">
         <SectionHead
-          title={lang === "en" ? "Nearby incidents" : "ហេតុការណ៍"}
+          title={lang === "en" ? "Incidents" : "ហេតុការណ៍"}
           action={
             <button className="link-btn" onClick={() => onTab("incidents")}>
               {lang === "en" ? "Feed" : "ព័ត៌មាន"} →
             </button>
           }
         />
-        <div className="incident-mini-list">
-          {topIncidents.map((inc) => (
-            <button key={inc.id} className="incident-mini" onClick={() => onSelect({ kind: "area", id: inc.areaId })}>
-              <span className={`inc-ic type-${inc.type}`}>{INCIDENT_LABEL[inc.type]?.slice(0, 1)}</span>
-              <span className="inc-text">
-                <b>{lang === "en" ? inc.titleEn : inc.titleKm}</b>
-                <small>
-                  {inc.road} · {inc.areaName}
-                </small>
-              </span>
-              <span className="inc-delay">+{inc.delayMin}m</span>
-            </button>
-          ))}
-        </div>
+        {topIncidents.length ? (
+          <div className="incident-mini-list">
+            {topIncidents.map((inc) => {
+              const meta = INCIDENT_META[inc.category];
+              return (
+                <button key={inc.id} className="incident-mini" onClick={() => onSelect({ kind: "incident", id: inc.id })}>
+                  <span className="inc-ic" style={{ background: `${meta.color}22`, color: meta.color }}>
+                    {meta.glyph}
+                  </span>
+                  <span className="inc-text">
+                    <b>{inc.title}</b>
+                    <small>
+                      {inc.road || inc.from || "Cambodia"} · {inc.from || "—"}
+                    </small>
+                  </span>
+                  <span className="inc-delay">{inc.delayMin !== null ? `+${inc.delayMin}m` : "—"}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <SourceLine tone={incidentNote?.ok ? "muted" : "warn"}>
+            {incidentNote?.ok
+              ? lang === "en"
+                ? "The incident feed is configured and reports no active incidents in Cambodia right now."
+                : "គ្មានហេតុការណ៍សកម្មទេ។"
+              : lang === "en"
+                ? "Incidents load from TomTom once TOMTOM_API_KEY is set. Nothing is invented meanwhile."
+                : "ហេតុការណ៍ត្រូវការសោ TomTom។ មិនមានការប្រឌិតទេ។"}
+          </SourceLine>
+        )}
       </section>
 
       <button className="trip-cta" onClick={() => onTab("trip")}>
@@ -281,11 +366,33 @@ export function DashboardPanel({ clock, snapshot, lang, onSelect, onTab }: Props
         <span>
           <b>{lang === "en" ? "Plan a trip" : "រៀបចំដំណើរ"}</b>
           <small>
-            {lang === "en" ? "Compare routes & departure windows" : "ប្រៀបធៀបផ្លូវ និងពេលចេញដំណើរ"}
+            {lang === "en" ? "OSRM distances + measured corridor speed" : "ចម្ងាយ OSRM និងល្បឿនវាស់"}
           </small>
         </span>
         <span className="cta-arrow">→</span>
       </button>
+
+      <p className="fine-print attribution">
+        {lang === "en" ? "Sources: " : "ប្រភព៖ "}
+        {snapshot.attribution.join(" · ")}
+        {clock.mode === "history" && (
+          <>
+            {" "}
+            ·{" "}
+            {lang === "en"
+              ? `clock replayed ${clock.offsetMin} min back`
+              : `ម៉ោងថយក្រោយ ${clock.offsetMin} នាទី`}
+          </>
+        )}
+      </p>
     </div>
   );
+}
+
+function nextHolidayLabel(snapshot: LiveSnapshot, lang: Lang): string {
+  const today = snapshot.clock.dayKey;
+  const next = snapshot.holidays.find((h) => h.date >= today);
+  if (!next) return "—";
+  const days = Math.round((Date.parse(`${next.date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  return days === 0 ? (lang === "en" ? "Today" : "ថ្ងៃនេះ") : `${days}d`;
 }
