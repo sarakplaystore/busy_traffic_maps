@@ -31,12 +31,11 @@ interface Props {
   onSelect: (s: Selection) => void;
   onTab: (t: Tab) => void;
   now: number;
-  onRefresh: () => void;
 }
 
 const t = (lang: Lang, p: Prose) => (lang === "en" ? p.en : p.km);
 
-export function DashboardPanel({ snapshot, lang, onSelect, onTab, now, onRefresh }: Props) {
+export function DashboardPanel({ snapshot, lang, onSelect, onTab, now }: Props) {
   const { national, clock } = snapshot;
   const busyCity = useMemo(
     () =>
@@ -67,13 +66,7 @@ export function DashboardPanel({ snapshot, lang, onSelect, onTab, now, onRefresh
 
   const topIncidents = snapshot.incidents.slice(0, 4);
   const notes = sourceNotes(snapshot);
-  const trafficNote = notes.find((n) => n.id === "traffic");
   const incidentNote = notes.find((n) => n.id === "incidents");
-  const trafficKeyMissing = Boolean(trafficNote && !trafficNote.ok);
-  const incidentKeyMissing = Boolean(incidentNote && !incidentNote.ok);
-  const showApiKeySetup = Boolean(
-    snapshot.status && (trafficKeyMissing || incidentKeyMissing),
-  );
   const updated = timeAgo(snapshot.lastUpdated, now);
 
   return (
@@ -147,97 +140,6 @@ export function DashboardPanel({ snapshot, lang, onSelect, onTab, now, onRefresh
           </button>
         )}
       </section>
-
-      {showApiKeySetup && (
-        <section className="card setup-card" aria-labelledby="api-key-setup-title">
-          <SectionHead
-            title={
-              <>
-                <span id="api-key-setup-title">
-                  {lang === "en" ? "Set up live data" : "រៀបចំទិន្នន័យផ្ទាល់"}
-                </span>
-                <small>
-                  {trafficKeyMissing
-                    ? lang === "en"
-                      ? "API key required for traffic providers"
-                      : "ត្រូវការសោ API សម្រាប់ចរាចរណ៍"
-                    : lang === "en"
-                      ? "TomTom API key required for incidents"
-                      : "ត្រូវការសោ TomTom សម្រាប់ហេតុការណ៍"}
-                </small>
-              </>
-            }
-          />
-          <div className="setup-requirements">
-            {trafficKeyMissing && (
-              <p>
-                <b>{lang === "en" ? "Traffic flow:" : "លំហូរចរាចរណ៍៖"}</b>{" "}
-                {lang === "en" ? (
-                  <>
-                    add <code>TOMTOM_API_KEY</code> or <code>HERE_API_KEY</code>.
-                  </>
-                ) : (
-                  <>
-                    បន្ថែម <code>TOMTOM_API_KEY</code> ឬ <code>HERE_API_KEY</code>។
-                  </>
-                )}
-              </p>
-            )}
-            {incidentKeyMissing && (
-              <p>
-                <b>{lang === "en" ? "Incidents & roadworks:" : "ហេតុការណ៍ និងការជួសជុលផ្លូវ៖"}</b>{" "}
-                {lang === "en" ? (
-                  <>
-                    add <code>TOMTOM_API_KEY</code>.
-                  </>
-                ) : (
-                  <>
-                    បន្ថែម <code>TOMTOM_API_KEY</code>។
-                  </>
-                )}
-              </p>
-            )}
-          </div>
-          <p className="setup-note">
-            {lang === "en"
-              ? "Add the key in Vercel → Project Settings → Environment Variables, then redeploy. Keys stay server-side and are never entered in this page."
-              : "បន្ថែមសោនៅ Vercel → Project Settings → Environment Variables រួចដាក់ពង្រាយម្ដងទៀត។ សោនៅតែរក្សាទុកខាងម៉ាស៊ីនមេ។"}
-          </p>
-          <div className="setup-actions">
-            <a className="link-btn" href="https://vercel.com/dashboard" target="_blank" rel="noreferrer">
-              {lang === "en" ? "Add key in Vercel" : "បន្ថែមសោនៅ Vercel"} ↗
-            </a>
-            {trafficKeyMissing && (
-              <>
-                <a
-                  className="link-btn"
-                  href={trafficNote?.docs ?? "https://developer.tomtom.com/traffic-api/documentation/traffic-flow"}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {lang === "en" ? "TomTom traffic docs" : "ឯកសារចរាចរណ៍ TomTom"} ↗
-                </a>
-                <a
-                  className="link-btn"
-                  href="https://www.here.com/docs/bundle/traffic-api-v7-api-reference"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {lang === "en" ? "HERE traffic docs" : "ឯកសារចរាចរណ៍ HERE"} ↗
-                </a>
-              </>
-            )}
-            {incidentKeyMissing && incidentNote?.docs && (
-              <a className="link-btn" href={incidentNote.docs} target="_blank" rel="noreferrer">
-                {lang === "en" ? "TomTom incident docs" : "ឯកសារហេតុការណ៍ TomTom"} ↗
-              </a>
-            )}
-            <button className="link-btn" onClick={onRefresh}>
-              {lang === "en" ? "Re-check providers" : "ពិនិត្យឡើងវិញ"} ↻
-            </button>
-          </div>
-        </section>
-      )}
 
       <section className="card">
         <SectionHead
@@ -411,11 +313,11 @@ export function DashboardPanel({ snapshot, lang, onSelect, onTab, now, onRefresh
           <SourceLine tone={incidentNote?.ok ? "muted" : "warn"}>
             {incidentNote?.ok
               ? lang === "en"
-                ? "The incident feed is configured and reports no active incidents in Cambodia right now."
-                : "គ្មានហេតុការណ៍សកម្មទេ។"
+                ? "The incident feed reports no active incidents inside Cambodia right now."
+                : "គ្មានហេតុការណ៍សកម្មនៅកម្ពុជាទេ។"
               : lang === "en"
-                ? "Incidents load from TomTom once TOMTOM_API_KEY is set. Nothing is invented meanwhile."
-                : "ហេតុការណ៍ត្រូវការសោ TomTom។ មិនមានការប្រឌិតទេ។"}
+                ? "The incident feed is unavailable right now. Nothing is invented meanwhile."
+                : "មិនអាចទទួលបានទិន្នន័យហេតុការណ៍ឥឡូវនេះ។ មិនមានការប្រឌិតទេ។"}
           </SourceLine>
         )}
       </section>

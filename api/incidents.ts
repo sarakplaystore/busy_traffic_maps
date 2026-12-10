@@ -1,15 +1,28 @@
 /**
  * GET /api/incidents
  *
- * Real incidents for Cambodia from the TomTom Traffic Incidents API (the same
- * key as /api/traffic). Incidents, closures, roadworks, accidents, hazards and
- * weather events are all included; nearby flow events (jams) are optionally
- * merged in via `&flow=true`.
+ * Real incidents for Cambodia with no key, account or subscription needed.
+ * When `TOMTOM_API_KEY` is configured the TomTom Traffic Incidents API is
+ * used (accidents, roadworks, closures, hazards, jams; nearby flow events
+ * merged in via `&flow=true`).
  *
- * With no key the route reports `configured: false` and an empty list — the UI
- * never fabricates incidents.
+ * Without any key the route reads Waze's public live-map feed — real driver
+ * reports of accidents, hazards, closures, construction and police activity —
+ * so the app works out of the box. When neither source answers the route
+ * reports an empty list with the failure in `detail`; the UI never fabricates
+ * incidents.
  */
 import { env, fetchJson, json, q, send, type ApiRequest, type ApiResponse } from "./_lib/http.js";
+import {
+  fetchWazeFeed,
+  humanizeWazeLabel,
+  splitBox,
+  wazeAlertCategory,
+  wazeLiveMapUrl,
+  type WazeAlert,
+  type WazeBox,
+  type WazeJam,
+} from "./_lib/waze.js";
 import type { IncidentCategory, IncidentsResponse, LiveIncident } from "../shared/api-types.js";
 
 const BBOX = { minLng: 102.3, minLat: 9.9, maxLng: 107.7, maxLat: 14.7 };
@@ -87,6 +100,99 @@ function firstPoint(coords: TomTomIncident["geometry"]): [number, number] | null
   return walk(c);
 }
 
+/* ------------------------- keyless Waze feed path ------------------------- */
+
+function alertToIncident(a: WazeAlert): LiveIncident {
+  const category = wazeAlertCategory(a.type);
+  const label = humanizeWazeLabel(a.subtype || a.type);
+  const road = a.street || a.city || "Cambodia";
+  const description = a.reportDescription || label;
+  return {
+    id: `wz-${a.id}`,
+    provider: "waze",
+    category,
+    title: `${label}${a.street ? ` — ${a.street}` : ""}`,
+    description,
+    from: "",
+    to: "",
+    road,
+    center: [a.lng, a.lat],
+    delayMin: null,
+    magnitude: null,
+    startTime: a.pubMillis ? new Date(a.pubMillis).toISOString() : null,
+    endTime: null,
+    lengthKm: null,
+    sourceUrl: wazeLiveMapUrl(a.lat, a.lng),
+  };
+}
+
+function jamToIncident(j: WazeJam): LiveIncident | null {
+  const mid = j.line[Math.floor(j.line.length / 2)] ?? j.line[0];
+  if (!mid) return null;
+  const category: IncidentCategory = "jam";
+  const nodes = [j.startNode, j.endNode].filter(Boolean).join(" → ");
+  return {
+    id: `wzj-${j.id}`,
+    provider: "waze",
+    category,
+    title: `Traffic jam${j.street ? ` — ${j.street}` : ""}`,
+    description: nodes || "Waze speed measurement",
+    from: j.startNode,
+    to: j.endNode,
+    road: j.street || j.city || "Cambodia",
+    center: [mid.x, mid.y],
+    delayMin: j.delay !== null && j.delay > 0 ? Math.round(j.delay / 60) : null,
+    magnitude: j.level,
+    startTime: j.updateMillis ? new Date(j.updateMillis).toISOString() : null,
+    endTime: null,
+    lengthKm: j.length !== null && j.length > 0 ? Number((j.length / 1000).toFixed(1)) : null,
+    sourceUrl: wazeLiveMapUrl(mid.y, mid.x),
+  };
+}
+
+async function incidentsFromWaze(wantFlow: boolean, generatedAt: string): Promise<IncidentsResponse> {
+  // 3 × 2 padded boxes over Cambodia: one concurrent wave, deduped by id
+  const boxes: WazeBox[] = splitBox(BBOX, 3, 2);
+  const feed = await fetchWazeFeed(boxes, wantFlow ? "alerts,traffic" : "alerts");
+
+  if (feed.answered === 0 && feed.errors.length > 0) {
+    return {
+      configured: true,
+      generatedAt,
+      provider: "Waze live map",
+      detail: `Waze live-map feed unreachable (${feed.errors[0]})`,
+      incidents: [],
+      attribution: "Incidents © Waze",
+      includesFlowEvents: wantFlow,
+    };
+  }
+
+  const incidents: LiveIncident[] = [];
+  for (const alert of feed.alerts) incidents.push(alertToIncident(alert));
+  if (wantFlow) {
+    for (const jam of feed.jams) {
+      const inc = jamToIncident(jam);
+      if (inc) incidents.push(inc);
+    }
+  }
+
+  incidents.sort(
+    (a, b) =>
+      (b.delayMin ?? -1) - (a.delayMin ?? -1) ||
+      (Date.parse(b.startTime ?? "") || 0) - (Date.parse(a.startTime ?? "") || 0),
+  );
+
+  return {
+    configured: true,
+    generatedAt,
+    provider: "Waze live map",
+    detail: `${incidents.length} live report${incidents.length === 1 ? "" : "s"} in Cambodia (Waze driver reports, no key)`,
+    incidents: incidents.slice(0, 150),
+    attribution: "Incidents © Waze",
+    includesFlowEvents: wantFlow,
+  };
+}
+
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
   if (req.method === "OPTIONS") {
     send(res, json({}, 204));
@@ -98,20 +204,22 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   const bbox = `${BBOX.minLng},${BBOX.minLat},${BBOX.maxLng},${BBOX.maxLat}`;
   const generatedAt = new Date().toISOString();
 
+  if (!key) {
+    // no subscription, no key: the public Waze live-map feed
+    const payload = await incidentsFromWaze(wantFlow, generatedAt);
+    send(res, json(payload, 200, "s-maxage=60, stale-while-revalidate=120"));
+    return;
+  }
+
   const empty: IncidentsResponse = {
-    configured: Boolean(key),
+    configured: true,
     generatedAt,
     provider: "TomTom Traffic Incidents",
-    detail: key ? "no incidents reported" : "TOMTOM_API_KEY is not configured",
+    detail: "no incidents reported",
     incidents: [],
     attribution: "Incidents © TomTom",
     includesFlowEvents: false,
   };
-
-  if (!key) {
-    send(res, json(empty));
-    return;
-  }
 
   const categories = wantFlow ? MAX_CATEGORIES : 1;
   const url =

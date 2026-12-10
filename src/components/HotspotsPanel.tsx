@@ -72,8 +72,8 @@ export function HotspotsPanel({
         ) : (
           <SourceLine tone="warn">
             {lang === "en"
-              ? "No junction has a live measurement. Add TOMTOM_API_KEY to fill this list with real speeds."
-              : "គ្មានទិន្នន័យចំណុច។ បន្ថែម TOMTOM_API_KEY ដើម្បីទទួលបានល្បឿនពិត។"}
+              ? "No junction sits within 1.2 km of a live traffic report right now — this list only ever shows real measurements."
+              : "គ្មានចំណុចស្តុបនៅជិតរបាយការណ៍ចរាចរណ៍ផ្ទាល់ទេ — បញ្ជីនេះបង្ហាញតែការវាស់ពិតប៉ុណ្ណោះ។"}
           </SourceLine>
         )}
       </section>

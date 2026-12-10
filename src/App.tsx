@@ -98,6 +98,7 @@ export default function App() {
       holidaysStatus: live.holidays?.detail ?? null,
       incidents: live.incidents?.incidents ?? [],
       incidentsStatus: live.incidents?.detail ?? null,
+      incidentsAttribution: live.incidents?.attribution ?? null,
       status: live.status,
       route: live.route?.route ?? null,
       routeStatus: live.route && live.route.route === null ? live.route.detail : null,
@@ -169,7 +170,6 @@ export default function App() {
                 onSelect={select}
                 onTab={switchTab}
                 now={now}
-                onRefresh={live.refresh}
               />
             )}
             {tab === "roads" && <RoadsPanel snapshot={snapshot} lang={lang} onSelect={select} />}

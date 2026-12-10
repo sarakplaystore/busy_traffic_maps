@@ -9,7 +9,8 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url));
 /**
  * Runs the Vercel functions in `api/` behind the dev server so `npm run dev`
  * exercises the exact same server code (and env vars from `.env`) as
- * production. No keys are needed for weather, holidays and routing.
+ * production. No keys are needed at all: traffic and incidents read Waze's
+ * public live-map feed, weather/holidays/routing are open services.
  */
 function apiDevServer(): Plugin {
   return {
