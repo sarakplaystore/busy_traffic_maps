@@ -21,12 +21,14 @@ export default async function handler(_req: ApiRequest, res: ApiResponse): Promi
           : env("HERE_API_KEY")
             ? "HERE Traffic v7"
             : "add TOMTOM_API_KEY (or HERE_API_KEY) in Vercel to enable",
+        docs: "https://developer.tomtom.com/traffic-api/documentation/traffic-flow",
       },
       {
         id: "incidents",
         name: "Incidents & roadworks",
         configured: Boolean(env("TOMTOM_API_KEY")),
         detail: env("TOMTOM_API_KEY") ? "TomTom Traffic Incidents" : "needs TOMTOM_API_KEY",
+        docs: "https://developer.tomtom.com/traffic-api/documentation/traffic-incidents",
       },
       {
         id: "weather",
@@ -55,5 +57,6 @@ export default async function handler(_req: ApiRequest, res: ApiResponse): Promi
     ],
   };
 
-  send(res, json(payload, 200, "s-maxage=60, stale-while-revalidate=300"));
+  // Environment-variable changes should be visible on the next explicit check.
+  send(res, json(payload, 200, "no-store"));
 }

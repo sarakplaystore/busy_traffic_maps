@@ -101,8 +101,10 @@ Add the key in **Project → Settings → Environment Variables**:
 TOMTOM_API_KEY = <your key>
 ```
 
-then redeploy. `/api/status` reports which providers are configured, and the
-Overview panel links back to it.
+then redeploy. `/api/status` reports which providers are configured. When a
+required key is missing, the Overview shows an **Add key in Vercel** action and
+provider links; the setup card disappears once the status endpoint confirms the
+key is configured. Keys are never entered into or exposed by the browser UI.
 
 ## API
 

@@ -69,6 +69,11 @@ export function DashboardPanel({ snapshot, lang, onSelect, onTab, now, onRefresh
   const notes = sourceNotes(snapshot);
   const trafficNote = notes.find((n) => n.id === "traffic");
   const incidentNote = notes.find((n) => n.id === "incidents");
+  const trafficKeyMissing = Boolean(trafficNote && !trafficNote.ok);
+  const incidentKeyMissing = Boolean(incidentNote && !incidentNote.ok);
+  const showApiKeySetup = Boolean(
+    snapshot.status && (trafficKeyMissing || incidentKeyMissing),
+  );
   const updated = timeAgo(snapshot.lastUpdated, now);
 
   return (
@@ -143,39 +148,93 @@ export function DashboardPanel({ snapshot, lang, onSelect, onTab, now, onRefresh
         )}
       </section>
 
-      {trafficNote && !national.realtime && (
-        <section className="card setup-card">
+      {showApiKeySetup && (
+        <section className="card setup-card" aria-labelledby="api-key-setup-title">
           <SectionHead
             title={
               <>
-                {lang === "en" ? "Live traffic needs a key" : "ត្រូវការសោ API"}
-                <small>{lang === "en" ? "one server-side env var" : "បរិស្ថានមួយនៅម៉ាស៊ីនមេ"}</small>
+                <span id="api-key-setup-title">
+                  {lang === "en" ? "Set up live data" : "រៀបចំទិន្នន័យផ្ទាល់"}
+                </span>
+                <small>
+                  {trafficKeyMissing
+                    ? lang === "en"
+                      ? "API key required for traffic providers"
+                      : "ត្រូវការសោ API សម្រាប់ចរាចរណ៍"
+                    : lang === "en"
+                      ? "TomTom API key required for incidents"
+                      : "ត្រូវការសោ TomTom សម្រាប់ហេតុការណ៍"}
+                </small>
               </>
             }
           />
-          <p>
-            {lang === "en" ? (
+          <div className="setup-requirements">
+            {trafficKeyMissing && (
+              <p>
+                <b>{lang === "en" ? "Traffic flow:" : "លំហូរចរាចរណ៍៖"}</b>{" "}
+                {lang === "en" ? (
+                  <>
+                    add <code>TOMTOM_API_KEY</code> or <code>HERE_API_KEY</code>.
+                  </>
+                ) : (
+                  <>
+                    បន្ថែម <code>TOMTOM_API_KEY</code> ឬ <code>HERE_API_KEY</code>។
+                  </>
+                )}
+              </p>
+            )}
+            {incidentKeyMissing && (
+              <p>
+                <b>{lang === "en" ? "Incidents & roadworks:" : "ហេតុការណ៍ និងការជួសជុលផ្លូវ៖"}</b>{" "}
+                {lang === "en" ? (
+                  <>
+                    add <code>TOMTOM_API_KEY</code>.
+                  </>
+                ) : (
+                  <>
+                    បន្ថែម <code>TOMTOM_API_KEY</code>។
+                  </>
+                )}
+              </p>
+            )}
+          </div>
+          <p className="setup-note">
+            {lang === "en"
+              ? "Add the key in Vercel → Project Settings → Environment Variables, then redeploy. Keys stay server-side and are never entered in this page."
+              : "បន្ថែមសោនៅ Vercel → Project Settings → Environment Variables រួចដាក់ពង្រាយម្ដងទៀត។ សោនៅតែរក្សាទុកខាងម៉ាស៊ីនមេ។"}
+          </p>
+          <div className="setup-actions">
+            <a className="link-btn" href="https://vercel.com/dashboard" target="_blank" rel="noreferrer">
+              {lang === "en" ? "Add key in Vercel" : "បន្ថែមសោនៅ Vercel"} ↗
+            </a>
+            {trafficKeyMissing && (
               <>
-                Flow measurements come from TomTom (or HERE). Add <code>TOMTOM_API_KEY</code> to this
-                project's environment variables in Vercel and redeploy — the key is only read inside{" "}
-                <code>api/traffic.ts</code>, never in the browser.
-              </>
-            ) : (
-              <>
-                ទិន្នន័យលំហូរមកពី TomTom ឬ HERE។ បន្ថែម <code>TOMTOM_API_KEY</code> ក្នុង Vercel។
+                <a
+                  className="link-btn"
+                  href={trafficNote?.docs ?? "https://developer.tomtom.com/traffic-api/documentation/traffic-flow"}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {lang === "en" ? "TomTom traffic docs" : "ឯកសារចរាចរណ៍ TomTom"} ↗
+                </a>
+                <a
+                  className="link-btn"
+                  href="https://www.here.com/docs/bundle/traffic-api-v7-api-reference"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {lang === "en" ? "HERE traffic docs" : "ឯកសារចរាចរណ៍ HERE"} ↗
+                </a>
               </>
             )}
-          </p>
-          <SourceLine tone="warn">{trafficNote.detail}</SourceLine>
-          <div className="setup-actions">
+            {incidentKeyMissing && incidentNote?.docs && (
+              <a className="link-btn" href={incidentNote.docs} target="_blank" rel="noreferrer">
+                {lang === "en" ? "TomTom incident docs" : "ឯកសារហេតុការណ៍ TomTom"} ↗
+              </a>
+            )}
             <button className="link-btn" onClick={onRefresh}>
               {lang === "en" ? "Re-check providers" : "ពិនិត្យឡើងវិញ"} ↻
             </button>
-            {trafficNote.docs && (
-              <a className="link-btn" href={trafficNote.docs} target="_blank" rel="noreferrer">
-                {lang === "en" ? "Get a key" : "យកសោ"} ↗
-              </a>
-            )}
           </div>
         </section>
       )}
