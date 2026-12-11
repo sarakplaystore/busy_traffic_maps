@@ -65,12 +65,8 @@ function Measurement({ sample }: { sample: ProbeView["sample"] }) {
   return (
     <>
       <span className="tip-sub source-tag">
-        {sample.source === "tomtom"
-          ? "TomTom Traffic Flow"
-          : sample.source === "here"
-            ? "HERE Traffic v7"
-            : "Waze live map"}{" "}
-        · confidence {Math.round(sample.confidence * 100)}%
+        {sample.source === "tomtom" ? "TomTom Traffic Flow" : "HERE Traffic v7"} · confidence{" "}
+        {Math.round(sample.confidence * 100)}%
       </span>
     </>
   );
@@ -453,13 +449,7 @@ function IncidentDetail({ incident, lang, now }: { incident: LiveIncident | null
         </a>
       )}
       <SourceLine tone="muted">
-        {lang === "en"
-          ? incident.provider === "waze"
-            ? "Detail as reported by Waze driver reports."
-            : "Detail as reported by TomTom Traffic Incidents."
-          : incident.provider === "waze"
-            ? "ព័ត៌មានពីរបាយការណ៍អ្នកបើកបរ Waze។"
-            : "ព័ត៌មានពី TomTom។"}
+        {lang === "en" ? "Detail as reported by TomTom Traffic Incidents." : "ព័ត៌មានពី TomTom។"}
       </SourceLine>
     </div>
   );

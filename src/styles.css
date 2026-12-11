@@ -1544,6 +1544,80 @@ html[data-theme="light"] .city-leader line {
   color: var(--text);
 }
 
+/* ---------------------------------------------------------- live view */
+
+.live-btn.on {
+  color: var(--text);
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), var(--shadow);
+}
+
+.live-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.live-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.live-bar-icon {
+  display: flex;
+  color: var(--accent);
+}
+
+.live-bar small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.live-close {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.live-close:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.live-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.source-line .live-cta {
+  margin-left: 8px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
 /* ------------------------------------------------------------ drawer */
 
 .drawer {

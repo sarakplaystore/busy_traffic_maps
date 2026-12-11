@@ -81,8 +81,8 @@ export function IncidentsPanel({
                 ? "No active incidents are reported inside Cambodia right now."
                 : "គ្មានហេតុការណ៍សកម្មនៅកម្ពុជាទេ។"
               : lang === "en"
-                ? "Incident feed unavailable right now — this list stays empty rather than showing sample events."
-                : "មិនអាចទទួលបានទិន្នន័យហេតុការណ៍ឥឡូវនេះ — មិនបង្ហាញព្រឹត្តិការណ៍គំរូទេ។"}
+                ? "No incident key configured — the Live (Waze) view shows real-time reports. This list stays empty rather than showing sample events."
+                : "មិនមានសោហេតុការណ៍ — ទិដ្ឋភាព Live (Waze) បង្ហាញរបាយការណ៍ផ្ទាល់។ បញ្ជីនេះនៅទទេជំនួសការបង្ហាញព្រឹត្តិការណ៍គំរូ។"}
           </SourceLine>
         ) : (
           <div className="incident-list">

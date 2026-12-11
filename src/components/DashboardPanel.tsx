@@ -31,11 +31,12 @@ interface Props {
   onSelect: (s: Selection) => void;
   onTab: (t: Tab) => void;
   now: number;
+  onShowLive: () => void;
 }
 
 const t = (lang: Lang, p: Prose) => (lang === "en" ? p.en : p.km);
 
-export function DashboardPanel({ snapshot, lang, onSelect, onTab, now }: Props) {
+export function DashboardPanel({ snapshot, lang, onSelect, onTab, now, onShowLive }: Props) {
   const { national, clock } = snapshot;
   const busyCity = useMemo(
     () =>
@@ -119,8 +120,13 @@ export function DashboardPanel({ snapshot, lang, onSelect, onTab, now }: Props) 
                 ? `Measuring ${national.measured} probe points via ${national.source}. The session chart grows with every reading.`
                 : `កំពុងវាស់ ${national.measured} ចំណុចតាម ${national.source}។`
               : lang === "en"
-                ? "No traffic measurements yet — no congestion value is shown until a provider reports one."
-                : "មិនមានទិន្នន័យចរាចរណ៍ទេ — មិនបង្ហាញលេខរហូតដល់មានប្រភពពិត។"}
+                ? "No typed measurements yet — no congestion value is shown until a provider reports one."
+                : "មិនមានទិន្នន័យវាស់នៅឡើយ — មិនបង្ហាញលេខរហូតដល់មានប្រភពពិត។"}
+            {!national.realtime && (
+              <button className="link-btn live-cta" onClick={onShowLive}>
+                {lang === "en" ? "Open live traffic" : "បើកចរាចរណ៍ផ្ទាល់"} ↗
+              </button>
+            )}
           </SourceLine>
         )}
 
@@ -316,8 +322,8 @@ export function DashboardPanel({ snapshot, lang, onSelect, onTab, now }: Props) 
                 ? "The incident feed reports no active incidents inside Cambodia right now."
                 : "គ្មានហេតុការណ៍សកម្មនៅកម្ពុជាទេ។"
               : lang === "en"
-                ? "The incident feed is unavailable right now. Nothing is invented meanwhile."
-                : "មិនអាចទទួលបានទិន្នន័យហេតុការណ៍ឥឡូវនេះ។ មិនមានការប្រឌិតទេ។"}
+                ? "Incidents need an optional free key — the Live (Waze) view shows real-time reports meanwhile. Nothing is invented."
+                : "ហេតុការណ៍ត្រូវការសោឥតគិតថ្លៃ (ស្រេចចិត្ត) — ទិដ្ឋភាព Live (Waze) បង្ហាញរបាយការណ៍ផ្ទាល់ជំនួស។ មិនមានការប្រឌិតទេ។"}
           </SourceLine>
         )}
       </section>

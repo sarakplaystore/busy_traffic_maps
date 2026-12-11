@@ -412,7 +412,7 @@ export function buildSnapshot(input: {
   holidaysStatus: string | null;
   incidents: LiveIncident[];
   incidentsStatus: string | null;
-  /** attribution line from the incidents feed (TomTom or Waze) */
+  /** attribution line from the incidents feed (empty when unkeyed) */
   incidentsAttribution?: string | null;
   status: StatusResponse | null;
   route: RoutePathResponse["route"] | null;
@@ -548,6 +548,7 @@ export function buildSnapshot(input: {
     input.traffic?.attribution,
     input.incidentsAttribution ??
       (input.incidentsStatus ? "Incidents © TomTom" : null),
+    "Live map © Waze",
     input.weather?.attribution,
     "Holidays © Nager.Date",
     "Routing © OSRM / OpenStreetMap contributors",

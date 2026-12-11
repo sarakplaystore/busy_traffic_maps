@@ -72,8 +72,8 @@ export function HotspotsPanel({
         ) : (
           <SourceLine tone="warn">
             {lang === "en"
-              ? "No junction sits within 1.2 km of a live traffic report right now — this list only ever shows real measurements."
-              : "គ្មានចំណុចស្តុបនៅជិតរបាយការណ៍ចរាចរណ៍ផ្ទាល់ទេ — បញ្ជីនេះបង្ហាញតែការវាស់ពិតប៉ុណ្ណោះ។"}
+              ? "No typed junction measurements without a key — open the Live (Waze) view for real-time traffic. This list only ever shows real measurements."
+              : "គ្មានទិន្នន័យស្តុបបើគ្មានសោ — បើកទិដ្ឋភាព Live (Waze) សម្រាប់ចរាចរណ៍ផ្ទាល់។ បញ្ជីនេះបង្ហាញតែការវាស់ពិតប៉ុណ្ណោះ។"}
           </SourceLine>
         )}
       </section>

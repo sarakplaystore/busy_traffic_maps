@@ -1,17 +1,15 @@
 /**
  * GET /api/traffic?points=lng,lat,label;lng,lat,label
  *
- * Real measured traffic flow with no key, account or subscription needed.
- * TomTom is preferred when a key is configured (one request per map tile
- * covers every probe in that tile); HERE Traffic v7 is the keyed alternative.
- * With no key at all the route reads Waze's public live-map jam segments —
- * real driver reports — so the app works out of the box.
+ * Real measured traffic flow from a keyed provider: TomTom is preferred (one
+ * request per map tile covers every probe in that tile); HERE Traffic v7 is
+ * the alternative. Keys are optional upgrades — without one this route
+ * answers `configured: false` and an empty sample list, and the UI points at
+ * the keyless Live (Waze) view instead of inventing numbers.
  *
- * A probe only gets a sample when a provider actually measured it: Waze
- * reports speeds on jammed stretches, so probes further than 1.2 km from any
- * live jam stay unmeasured (grey, "no data"). If every source fails the route
- * returns an empty sample list with the failure in `detail` — the UI then
- * shows "unmeasured" instead of inventing values.
+ * If a configured provider fails the route returns an empty sample list with
+ * the failure in `detail` — the UI then shows "unmeasured" rather than
+ * estimating anything.
  */
 import {
   clamp,
@@ -23,14 +21,6 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from "./_lib/http.js";
-import {
-  bboxOfPoints,
-  distanceToJamM,
-  fetchWazeFeed,
-  jamFreeFlowKmh,
-  jamSpeedKmh,
-  splitBox,
-} from "./_lib/waze.js";
 import type {
   FlowLevel,
   TrafficResponse,
@@ -230,72 +220,6 @@ async function sampleHere(
   };
 }
 
-/** Probes within this distance of a live jam segment inherit its measurement. */
-const WAZE_MATCH_M = 1200;
-
-/**
- * Keyless fallback: match each probe to the nearest live Waze jam segment
- * (the feed only publishes speeds where drivers actually are — jammed
- * stretches), deriving free flow from the jam's own delay figure. Probes with
- * no jam within WAZE_MATCH_M stay unmeasured; nothing is interpolated.
- */
-async function sampleWaze(
-  probes: Probe[],
-): Promise<{ samples: TrafficSample[]; detail: string; ok: boolean }> {
-  const bbox = bboxOfPoints(probes);
-  const boxes = bbox ? splitBox(bbox, 2, 2) : [];
-  const feed = await fetchWazeFeed(boxes, "traffic");
-
-  if (feed.answered === 0 && feed.errors.length > 0) {
-    return {
-      ok: false,
-      samples: [],
-      detail: `Waze live-map feed unreachable (${feed.errors[0]})`,
-    };
-  }
-
-  const samples: TrafficSample[] = [];
-  for (const p of probes) {
-    let nearest: { dist: number; jam: (typeof feed.jams)[number] } | null = null;
-    for (const jam of feed.jams) {
-      const dist = distanceToJamM(p.lng, p.lat, jam);
-      if (dist === null) continue;
-      if (!nearest || dist < nearest.dist) nearest = { dist, jam };
-    }
-    if (!nearest || nearest.dist > WAZE_MATCH_M) continue;
-
-    const speed = jamSpeedKmh(nearest.jam);
-    if (speed === null || speed <= 0) continue;
-    const free = jamFreeFlowKmh(nearest.jam, speed);
-    if (free === null) continue;
-
-    const ratio = clamp(speed / free, 0, 1.5);
-    samples.push({
-      id: p.id,
-      name: p.label,
-      center: [p.lng, p.lat],
-      speedKmh: Math.round(speed),
-      freeFlowKmh: Math.round(free),
-      ratio: Number(ratio.toFixed(3)),
-      level: levelFromRatio(ratio),
-      congested: ratio < 0.7,
-      // confidence reflects how close the probe sits to the reported jam
-      confidence: nearest.dist <= 300 ? 0.9 : nearest.dist <= 700 ? 0.7 : 0.5,
-      source: "waze",
-    });
-  }
-
-  const partial =
-    feed.errors.length > 0 ? ` · ${feed.errors.length} tile(s) failed` : "";
-  return {
-    ok: true,
-    samples,
-    detail:
-      `${samples.length} probe(s) within ${(WAZE_MATCH_M / 1000).toFixed(1)} km of ` +
-      `${feed.jams.length} live jam segment(s)${partial}`,
-  };
-}
-
 export default async function handler(req: ApiRequest, res: ApiResponse): Promise<void> {
   if (req.method === "OPTIONS") {
     send(res, json({}, 204, "no-store"));
@@ -306,11 +230,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
   const region = q(req, "region") ?? "cambodia";
   const generatedAt = new Date().toISOString();
 
-  // default attribution is the keyless path; keyed providers override it below
   const base: Omit<TrafficResponse, "source" | "provider" | "configured" | "detail" | "samples" | "summary"> = {
     generatedAt,
     region,
-    attribution: "Traffic flow © Waze driver reports",
+    attribution: "",
   };
 
   if (probes.length === 0) {
@@ -322,7 +245,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
           source: "none",
           provider: "none",
           configured: true,
-          attribution: tomtomEnabled() || hereEnabled() ? "Traffic flow © TomTom / HERE" : base.attribution,
+          attribution: tomtomEnabled() || hereEnabled() ? "Traffic flow © TomTom / HERE" : "",
           detail: "no probe points supplied",
           samples: [],
           summary: { measured: 0, congested: 0, avgRatio: null, avgSpeedKmh: null, worst: null },
@@ -347,18 +270,30 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
     const r = await sampleHere(probes, hereKey);
     if (r.ok || !result) result = { ...r, provider: "HERE Traffic v7", source: "here" };
   }
-  if (!result || !result.ok) {
-    // keyless default: Waze's public live-map feed, no account required
-    const r = await sampleWaze(probes);
-    result = { ...r, provider: "Waze live map", source: "waze" };
+  if (!result) {
+    // no key: honest empty answer that points at the keyless Live (Waze) view
+    send(
+      res,
+      json(
+        {
+          ...base,
+          source: "none",
+          provider: "none",
+          configured: false,
+          detail:
+            "no traffic key configured — typed measurements are an optional free upgrade (TOMTOM_API_KEY); the Live (Waze) view needs no key",
+          samples: [],
+          summary: { measured: 0, congested: 0, avgRatio: null, avgSpeedKmh: null, worst: null },
+        } satisfies TrafficResponse,
+        200,
+        "s-maxage=60, stale-while-revalidate=120",
+      ),
+    );
+    return;
   }
 
   const attribution =
-    result.source === "tomtom"
-      ? "Traffic flow © TomTom"
-      : result.source === "here"
-        ? "Traffic flow © HERE"
-        : "Traffic flow © Waze driver reports";
+    result.source === "tomtom" ? "Traffic flow © TomTom" : "Traffic flow © HERE";
 
   const measured = result.samples.length;
   const avgRatio = measured ? result.samples.reduce((s, x) => s + x.ratio, 0) / measured : null;
