@@ -124,6 +124,14 @@ export const LayersIcon = (p: P) => (
   </svg>
 );
 
+export const LiveIcon = (p: P) => (
+  <svg {...base(p)}>
+    <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
+    <path d="M8.6 8.6a4.8 4.8 0 0 0 0 6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8" />
+    <path d="M5.9 5.9a8.6 8.6 0 0 0 0 12.2M18.1 5.9a8.6 8.6 0 0 1 0 12.2" />
+  </svg>
+);
+
 export const LocateIcon = (p: P) => (
   <svg {...base(p)}>
     <circle cx="12" cy="12" r="7" />

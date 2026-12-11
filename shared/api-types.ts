@@ -22,11 +22,11 @@ export interface TrafficSample {
   /** true when the provider measured a jam here */
   congested: boolean;
   confidence: number;
-  source: "tomtom" | "here" | "waze";
+  source: "tomtom" | "here";
 }
 
 export interface TrafficResponse {
-  source: "tomtom" | "here" | "waze" | "none";
+  source: "tomtom" | "here" | "none";
   generatedAt: string;
   provider: string;
   region: string;

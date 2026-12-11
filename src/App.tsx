@@ -10,7 +10,10 @@ import { DetailDrawer } from "./components/DetailDrawer";
 import { useLiveData, useNow, useRecordedTraffic, type RecordedTraffic } from "./lib/api";
 import { buildSnapshot, getClock, type HistoryPoint } from "./lib/live";
 import type { Lang, LayerToggles, Selection, Tab } from "./types";
-import { LayersIcon } from "./components/icons";
+import { CloseIcon, LayersIcon, LiveIcon } from "./components/icons";
+
+/** Official Waze Live Map iframe — keyless, no account, real-time traffic. */
+const WAZE_LIVE_EMBED = "https://embed.waze.com/en-GB/iframe?zoom=8&lat=12.2&lon=104.9";
 
 const TABS: { id: Tab; en: string; km: string; glyph: string }[] = [
   { id: "dashboard", en: "Overview", km: "ទូទៅ", glyph: "◔" },
@@ -49,7 +52,9 @@ export default function App() {
   const [layersOpen, setLayersOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
   const [routeEnds, setRouteEnds] = useState({ fromId: "pp", toId: "sihanoukville" });
+  const [liveView, setLiveView] = useState(false);
   const playRef = useRef<number | null>(null);
+  const liveAutoTried = useRef(false);
 
   const live = useLiveData(routeEnds);
   const recorded = useRecordedTraffic(live.traffic);
@@ -107,6 +112,27 @@ export default function App() {
       errors: live.errors,
     });
   }, [clock, offsetMin, recorded, live.traffic, live.weather, live.holidays, live.incidents, live.status, live.route, live.loading, live.errors]);
+
+  /**
+   * First visit without a typed feed opens the keyless Live (Waze) view once,
+   * so a fresh deployment shows real traffic immediately. It never reopens
+   * after the visitor closes it, and never appears when typed data is flowing.
+   */
+  useEffect(() => {
+    if (liveView || liveAutoTried.current || live.loading) return;
+    liveAutoTried.current = true;
+    if (snapshot.national.realtime) return;
+    try {
+      if (sessionStorage.getItem("live-view-seen") === "1") return;
+      sessionStorage.setItem("live-view-seen", "1");
+    } catch {
+      /* storage unavailable — still open once for this session */
+    }
+    setLiveView(true);
+  }, [liveView, live.loading, snapshot.national.realtime]);
+
+  const openLive = useCallback(() => setLiveView(true), []);
+  const closeLive = useCallback(() => setLiveView(false), []);
 
   const select = useCallback((sel: Selection | null) => {
     setSelected(sel);
@@ -170,6 +196,7 @@ export default function App() {
                 onSelect={select}
                 onTab={switchTab}
                 now={now}
+                onShowLive={openLive}
               />
             )}
             {tab === "roads" && <RoadsPanel snapshot={snapshot} lang={lang} onSelect={select} />}
@@ -252,12 +279,20 @@ export default function App() {
                   ? `colour = measured speed · ${snapshot.national.source}`
                   : `ពណ៌ = ល្បឿនវាស់ · ${snapshot.national.source}`
                 : lang === "en"
-                  ? "no traffic provider connected"
-                  : "មិនមានប្រភពចរាចរណ៍"}
+                  ? "no typed feed · Live (Waze) view has traffic"
+                  : "មិនមានទិន្នន័យវាស់ · ទិដ្ឋភាព Live (Waze) មានចរាចរណ៍"}
             </span>
           </div>
 
           <div className="layer-control">
+            <button
+              className={`layers-btn live-btn ${liveView ? "on" : ""}`}
+              onClick={() => setLiveView((v) => !v)}
+              title={lang === "en" ? "Real-time traffic from Waze — no key needed" : "ចរាចរណ៍ផ្ទាល់ពី Waze — មិនត្រូវការសោ"}
+            >
+              <LiveIcon size={16} />
+              <span>{lang === "en" ? "Live traffic" : "ចរាចរណ៍ផ្ទាល់"}</span>
+            </button>
             <button className={`layers-btn ${layersOpen ? "on" : ""}`} onClick={() => setLayersOpen((o) => !o)}>
               <LayersIcon size={16} />
               <span>{lang === "en" ? "Layers" : "ស្រទាប់"}</span>
@@ -287,6 +322,33 @@ export default function App() {
               </div>
             )}
           </div>
+
+          {liveView && (
+            <div className="live-overlay" role="region" aria-label="Waze live map">
+              <div className="live-bar">
+                <span className="live-bar-icon">
+                  <LiveIcon size={15} />
+                </span>
+                <b>{lang === "en" ? "Live traffic · Waze" : "ចរាចរណ៍ផ្ទាល់ · Waze"}</b>
+                <small>
+                  {lang === "en"
+                    ? "real-time driver reports — no key, no account"
+                    : "របាយការណ៍អ្នកបើកបរផ្ទាល់ — មិនត្រូវការសោ"}
+                </small>
+                <button className="live-close" onClick={closeLive}>
+                  <CloseIcon size={13} />
+                  {lang === "en" ? "Back to map" : "ត្រឡប់ទៅផែនទី"}
+                </button>
+              </div>
+              <iframe
+                className="live-frame"
+                title={lang === "en" ? "Waze live map of Cambodia" : "ផែនទីផ្ទាល់ Waze នៃកម្ពុជា"}
+                src={WAZE_LIVE_EMBED}
+                loading="lazy"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+              />
+            </div>
+          )}
 
           {selected && (
             <DetailDrawer

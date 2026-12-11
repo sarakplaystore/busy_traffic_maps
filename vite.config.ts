@@ -9,8 +9,9 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url));
 /**
  * Runs the Vercel functions in `api/` behind the dev server so `npm run dev`
  * exercises the exact same server code (and env vars from `.env`) as
- * production. No keys are needed at all: traffic and incidents read Waze's
- * public live-map feed, weather/holidays/routing are open services.
+ * production. No keys are needed at all: the Live (Waze) view and the open
+ * services (weather/holidays/routing) run keyless; typed traffic panels only
+ * activate if `.env` carries TOMTOM_API_KEY / HERE_API_KEY.
  */
 function apiDevServer(): Plugin {
   return {
